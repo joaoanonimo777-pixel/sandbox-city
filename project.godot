@@ -1,0 +1,33 @@
+; Engine configuration file.
+; Configurações do projeto Godot. Pode editar à mão ou pelo editor do Godot.
+
+config_version=5
+
+[application]
+
+config/name="Cidade Sandbox"
+config/description="Protótipo de jogo de mundo aberto isométrico em 3D low poly com visual pixel art."
+config/version="0.1.0"
+run/main_scene="res://scenes/MainMenu.tscn"
+config/features=PackedStringArray("4.7", "C#", "Forward Plus")
+
+[display]
+
+window/size/viewport_width=1920
+window/size/viewport_height=1080
+window/size/mode=3
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[dotnet]
+
+project/assembly_name="CidadeSandbox"
+
+[physics]
+
+common/physics_interpolation=true
+
+[rendering]
+
+renderer/rendering_method="forward_plus"
+anti_aliasing/quality/msaa_3d=0

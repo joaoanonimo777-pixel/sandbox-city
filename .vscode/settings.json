@@ -1,0 +1,12 @@
+{
+  "files.exclude": {
+    "**/.godot": true,
+    "**/*.uid": true,
+    "**/*.import": true
+  },
+  "search.exclude": {
+    "**/.godot": true,
+    "build": true
+  },
+  "dotnet.defaultSolution": "disable"
+}
