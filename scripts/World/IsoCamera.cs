@@ -31,7 +31,7 @@ public partial class IsoCamera : Camera3D
 
     public float Yaw { get; set; } = 45f;
     public float Pitch { get; set; } = -40f;
-    public float Distance { get; set; } = 80f;
+    public float Distance { get; set; } = 40f; // perto o bastante para a sombra do sol ter boa resolução
     public float FollowSharpness { get; set; } = 8f;
 
     private Vector3 _focus;
@@ -40,7 +40,7 @@ public partial class IsoCamera : Camera3D
     {
         Projection = ProjectionType.Orthogonal;
         Near = 1f;
-        Far = 250f;
+        Far = 120f;
         RotationDegrees = new Vector3(Pitch, Yaw, 0);
         if (Target != null)
             _focus = Target.GlobalPosition;

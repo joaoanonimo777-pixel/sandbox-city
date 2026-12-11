@@ -1,4 +1,5 @@
 using CidadeSandbox.Core;
+using CidadeSandbox.World.Characters;
 using Godot;
 
 namespace CidadeSandbox.World;
@@ -70,11 +71,7 @@ public partial class Game : Node
             Position = new Vector3(-3.5f, 0, 1.5f), RotationDegrees = new Vector3(0, -150, 0),
         });
 
-        // Boneco de 1,80 m com acessórios, virado para a câmera (régua de densidade).
-        world.AddChild(new Mannequin
-        {
-            Name = "Mannequin", Position = new Vector3(1.6f, 0, 1.4f), RotationDegrees = new Vector3(0, -135, 0),
-        });
+        SpawnCharacters(world);
 
         var player = new Player { Name = "Player", Position = new Vector3(0, 0.1f, 0) };
         world.AddChild(player);
@@ -175,8 +172,57 @@ public partial class Game : Node
         _camera.PixelsPerMeter = pixelsPerMeter;
     }
 
-    private static void BuildLighting(Node3D world)
+    /// <summary>
+    /// Dois personagens de teste ao lado do jogador (regata clara + bermuda bege; top escuro + short
+    /// jeans) e pedestres com roupa sorteada nas calçadas. Todos parados por enquanto.
+    /// </summary>
+    private static void SpawnCharacters(Node3D world)
     {
+        world.AddChild(new Npc
+        {
+            Name = "TesteRegata", Position = new Vector3(1.3f, 0, 1.9f), RotationDegrees = new Vector3(0, -135, 0),
+            Outfit = new Outfit
+            {
+                Skin = new Color("#d9a27a"), Hair = new Color("#3a2a1e"),
+                Top = TopType.TankTop, TopColor = new Color("#dcdcd6"),
+                Bottom = BottomType.Shorts, BottomColor = new Color("#a08a64"),
+                CrewSocks = true, SockColor = new Color("#f2f2ee"), ShoeColor = new Color("#ececea"),
+            },
+        });
+        world.AddChild(new Npc
+        {
+            Name = "TesteTop", Female = true, Position = new Vector3(2.2f, 0, 1.4f), RotationDegrees = new Vector3(0, -135, 0),
+            Outfit = new Outfit
+            {
+                Skin = new Color("#b97f58"), Hair = new Color("#1e1612"),
+                Top = TopType.CropTop, TopColor = new Color("#2c2c2e"),
+                Bottom = BottomType.ShortShorts, BottomColor = new Color("#8fb3d6"),
+                ShoeColor = new Color("#232325"),
+            },
+        });
+
+        // Pedestres: espalhados pelas calçadas (faixa de 6 a 10 m do centro das ruas).
+        // --seed=N repete o mesmo sorteio (para comparar prints).
+        var rng = int.TryParse(DevArgs.Value("--seed"), out var seed) ? new System.Random(seed) : new System.Random();
+        for (var i = 0; i < 18; i++)
+        {
+            var sx = rng.Next(2) == 0 ? -1f : 1f;
+            var sz = rng.Next(2) == 0 ? -1f : 1f;
+            var across = StreetBuilder.RoadHalfWidth + 0.6f + (float)rng.NextDouble() * 2.8f;
+            var along = StreetBuilder.RoadHalfWidth + 0.6f + (float)rng.NextDouble() * 12f;
+            var position = rng.Next(2) == 0 ? new Vector3(sx * across, 0, sz * along) : new Vector3(sx * along, 0, sz * across);
+            position.Y = StreetBuilder.SidewalkHeight;
+            var female = rng.Next(2) == 0;
+            world.AddChild(new Npc
+            {
+                Name = $"Pedestre_{i}", Female = female, Position = position,
+                RotationDegrees = new Vector3(0, rng.Next(360), 0),
+                Outfit = Outfit.Random(rng, female),
+            });
+        }
+    }
+
+    private static void BuildLighting(Node3D world)    {
         // Sol de fim de tarde, vindo de um ângulo que ilumina as faces viradas para a câmera de forma diferente.
         var sun = new DirectionalLight3D
         {
@@ -184,10 +230,18 @@ public partial class Game : Node
             LightColor = new Color("#fff1d6"),
             LightEnergy = 1.15f,
             ShadowEnabled = true,
-            DirectionalShadowMaxDistance = 120f,
+            // A câmera fica a 40 m da cena: uma única cascata até 70 m cobre tudo o que aparece
+            // com resolução alta. Com o padrão (4 cascatas até 120 m) a cena caía na cascata mais
+            // grosseira e braços e pernas finos sumiam da sombra. Bias baixo pelo mesmo motivo.
+            DirectionalShadowMode = DirectionalLight3D.ShadowMode.Orthogonal,
+            DirectionalShadowMaxDistance = 70f,
+            ShadowBias = 0.03f,
+            ShadowNormalBias = 0.3f,
             RotationDegrees = new Vector3(-50, 75, 0),
         };
         world.AddChild(sun);
+        // Sombra dura (sem desfoque): combina com o pixel art e não apaga membros finos.
+        RenderingServer.DirectionalSoftShadowFilterSetQuality(RenderingServer.ShadowQuality.Hard);
 
         var env = new Godot.Environment
         {

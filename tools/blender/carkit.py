@@ -260,12 +260,12 @@ def render_previews(folder, prefix, ortho_scale=5.6, center_z=0.6):
     bpy.data.objects.remove(target)
 
 
-def finish(tag_name):
+def finish(tag_name, ortho_scale=5.6, center_z=0.6):
     """Prévia (--preview pasta), .blend (--blend arquivo) e .glb (--glb arquivo), conforme os argumentos."""
     preview = arg("--preview")
     if preview:
         os.makedirs(preview, exist_ok=True)
-        render_previews(preview, tag_name)
+        render_previews(preview, tag_name, ortho_scale, center_z)
 
     blend = arg("--blend")
     if blend:
@@ -275,7 +275,9 @@ def finish(tag_name):
     glb = arg("--glb")
     if glb:
         os.makedirs(os.path.dirname(glb), exist_ok=True)
-        bpy.ops.export_scene.gltf(filepath=os.path.abspath(glb), export_format="GLB", export_yup=True)
+        # Exporta o atributo de cor ativo (as zonas do personagem) mesmo sem o material usá-lo.
+        bpy.ops.export_scene.gltf(filepath=os.path.abspath(glb), export_format="GLB", export_yup=True,
+                                  export_vertex_color="ACTIVE")
 
     tris = sum(len(p.vertices) - 2 for o in bpy.data.objects if o.type == "MESH" for p in o.data.polygons)
     print(f"[{tag_name}] pronto: {len(bpy.data.objects)} objetos, ~{tris} triângulos")
