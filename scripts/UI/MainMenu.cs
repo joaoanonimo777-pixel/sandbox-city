@@ -190,9 +190,17 @@ public partial class MainMenu : Control
         mode.ItemSelected += index => GameSettings.SetFixedFps(mode.GetItemId((int)index) == 1);
         options.AddChild(SettingRow("Modo do FPS", mode));
 
+        // Ampliação da imagem pixel art em telas que não são múltiplo exato (ex.: 1366x768).
+        var scaling = MakeDropdown();
+        scaling.AddItem("Preencher", 0);
+        scaling.AddItem("Pixel perfeito", 1);
+        scaling.Select(scaling.GetItemIndex(GameSettings.PixelPerfect ? 1 : 0));
+        scaling.ItemSelected += index => GameSettings.SetPixelPerfect(scaling.GetItemId((int)index) == 1);
+        options.AddChild(SettingRow("Escala da imagem", scaling));
+
         var hint = new Label
         {
-            Text = "Fixo: sincronizado com o monitor (VSync), imagem estável.\nVariável: sobe livre até o limite e pode oscilar.",
+            Text = "Fixo: sincronizado com o monitor (VSync), imagem estável.\nVariável: sobe livre até o limite e pode oscilar.\nPixel perfeito: pixels idênticos, com bordas pretas se a tela não for múltipla.",
             HorizontalAlignment = HorizontalAlignment.Center,
         };
         hint.AddThemeFontSizeOverride("font_size", 20);

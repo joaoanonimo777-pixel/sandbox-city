@@ -20,6 +20,17 @@ public static class GameSettings
 
     public static bool Fullscreen { get; private set; } = true;
 
+    /// <summary>
+    /// Como a imagem de baixa resolução é ampliada quando a tela não é múltiplo exato dela
+    /// (ex.: 1366x768 para base 360 = 2,13x).
+    /// Preencher: ocupa a tela toda, com uma transição suave de 1 pixel nas bordas dos pixels.
+    /// Pixel perfeito: só fatores inteiros, com bordas pretas.
+    /// </summary>
+    public static bool PixelPerfect { get; private set; }
+
+    /// <summary>Avisa quando alguma opção de vídeo que afeta a imagem do jogo muda.</summary>
+    public static event Action VideoChanged;
+
     /// <summary>Limite de quadros por segundo.</summary>
     public static int MaxFps { get; private set; } = DefaultMaxFps;
 
@@ -42,9 +53,13 @@ public static class GameSettings
             Fullscreen = cfg.GetValue("video", "fullscreen", true).AsBool();
             MaxFps = cfg.GetValue("video", "max_fps", DefaultMaxFps).AsInt32();
             FixedFps = cfg.GetValue("video", "fixed_fps", DefaultFixedFps).AsBool();
+            PixelPerfect = cfg.GetValue("video", "pixel_perfect", false).AsBool();
         }
         if (Array.IndexOf(FpsOptions, MaxFps) < 0)
             MaxFps = DefaultMaxFps;
+
+        if (DevArgs.Has("--pixel-perfect"))
+            PixelPerfect = true; // teste, sem salvar
 
         ApplyFrameRate();
         // Em execuções de teste (com argumentos de desenvolvedor) respeitamos a janela pedida na linha de comando.
@@ -70,6 +85,13 @@ public static class GameSettings
     {
         FixedFps = on;
         ApplyFrameRate();
+        Save();
+    }
+
+    public static void SetPixelPerfect(bool on)
+    {
+        PixelPerfect = on;
+        VideoChanged?.Invoke();
         Save();
     }
 
@@ -105,6 +127,7 @@ public static class GameSettings
         cfg.SetValue("video", "fullscreen", Fullscreen);
         cfg.SetValue("video", "max_fps", MaxFps);
         cfg.SetValue("video", "fixed_fps", FixedFps);
+        cfg.SetValue("video", "pixel_perfect", PixelPerfect);
         cfg.Save(FilePath);
     }
 }

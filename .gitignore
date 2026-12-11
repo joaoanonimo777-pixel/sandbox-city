@@ -9,3 +9,7 @@ obj/
 
 # Builds exportados
 build/
+
+# Backups do Blender e cache do Python
+*.blend1
+__pycache__/

@@ -17,6 +17,9 @@ public static class InputSetup
         Add("sprint", Key.Shift);
         Add("pause", Key.Escape);
         Add("toggle_fullscreen", Key.F11);
+        // Teste de densidade de pixels
+        Add("density_up", Key.Equal, Key.KpAdd);
+        Add("density_down", Key.Minus, Key.KpSubtract);
     }
 
     private static void Add(string action, params Key[] keys)
