@@ -38,12 +38,13 @@ public partial class Game : Node
 
     public override void _PhysicsProcess(double delta)
     {
-        // Teste automático: "--walk" segura andar para cima + correr a cada frame
+        // Teste automático: "--walk" segura andar para cima + correr a cada frame ("--walk=slow": só andar)
         // (o Godot solta as teclas se a janela perder o foco).
         if (_devWalk)
         {
             Input.ActionPress("move_up");
-            Input.ActionPress("sprint");
+            if (DevArgs.Value("--walk") != "slow")
+                Input.ActionPress("sprint");
         }
     }
 
@@ -71,7 +72,10 @@ public partial class Game : Node
             Position = new Vector3(-3.5f, 0, 1.5f), RotationDegrees = new Vector3(0, -150, 0),
         });
 
-        SpawnCharacters(world);
+        if (DevArgs.Has("--pose-test"))
+            SpawnPoseTest(world);
+        else
+            SpawnCharacters(world);
 
         var player = new Player { Name = "Player", Position = new Vector3(0, 0.1f, 0) };
         world.AddChild(player);
@@ -101,7 +105,8 @@ public partial class Game : Node
             GD.Print($"[DevArgs] monitor: {DisplayServer.ScreenGetRefreshRate():F2} Hz · resolução: {DisplayServer.ScreenGetSize()} · " +
                      $"max_fps: {Engine.MaxFps} · vsync: {DisplayServer.WindowGetVsyncMode()} · física: {Engine.PhysicsTicksPerSecond} Hz");
         }
-        DevArgs.CaptureIfRequested(this, "--shot-game", 2.5,
+        var shotDelay = double.TryParse(DevArgs.Value("--shot-delay"), System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : 2.5;
+        DevArgs.CaptureIfRequested(this, "--shot-game", shotDelay,
             () => GD.Print($"[DevArgs] posição do jogador: {player.GlobalPosition} · FPS: {Engine.GetFramesPerSecond()}"));
     }
 
@@ -180,7 +185,7 @@ public partial class Game : Node
     {
         world.AddChild(new Npc
         {
-            Name = "TesteRegata", Position = new Vector3(1.3f, 0, 1.9f), RotationDegrees = new Vector3(0, -135, 0),
+            Name = "TesteRegata", Position = new Vector3(1.3f, 0, 1.9f), RotationDegrees = new Vector3(0, 45, 0),
             Outfit = new Outfit
             {
                 Skin = new Color("#d9a27a"), Hair = new Color("#3a2a1e"),
@@ -191,7 +196,7 @@ public partial class Game : Node
         });
         world.AddChild(new Npc
         {
-            Name = "TesteTop", Female = true, Position = new Vector3(2.2f, 0, 1.4f), RotationDegrees = new Vector3(0, -135, 0),
+            Name = "TesteTop", Female = true, Position = new Vector3(2.2f, 0, 1.4f), RotationDegrees = new Vector3(0, 45, 0),
             Outfit = new Outfit
             {
                 Skin = new Color("#b97f58"), Hair = new Color("#1e1612"),
@@ -201,24 +206,60 @@ public partial class Game : Node
             },
         });
 
-        // Pedestres: espalhados pelas calçadas (faixa de 6 a 10 m do centro das ruas).
+        // Pedestres nas calçadas (faixa de 6 a 10 m do centro das ruas): a maioria vai e volta
+        // andando por um trecho da calçada, alguns correm e alguns ficam parados.
         // --seed=N repete o mesmo sorteio (para comparar prints).
         var rng = int.TryParse(DevArgs.Value("--seed"), out var seed) ? new System.Random(seed) : new System.Random();
+        float Range(float min, float max) => min + (float)rng.NextDouble() * (max - min);
         for (var i = 0; i < 18; i++)
         {
             var sx = rng.Next(2) == 0 ? -1f : 1f;
             var sz = rng.Next(2) == 0 ? -1f : 1f;
-            var across = StreetBuilder.RoadHalfWidth + 0.6f + (float)rng.NextDouble() * 2.8f;
-            var along = StreetBuilder.RoadHalfWidth + 0.6f + (float)rng.NextDouble() * 12f;
-            var position = rng.Next(2) == 0 ? new Vector3(sx * across, 0, sz * along) : new Vector3(sx * along, 0, sz * across);
-            position.Y = StreetBuilder.SidewalkHeight;
+            var alongX = rng.Next(2) == 0;
+            var across = StreetBuilder.RoadHalfWidth + Range(0.6f, 3.4f);
+            var from = StreetBuilder.RoadHalfWidth + Range(0.6f, 4f);
+            var to = from + Range(5f, 10f);
+            Vector3 At(float along) => alongX
+                ? new Vector3(sx * along, StreetBuilder.SidewalkHeight, sz * across)
+                : new Vector3(sx * across, StreetBuilder.SidewalkHeight, sz * along);
+
+            var kind = rng.NextDouble();   // < 0,15 parado · < 0,3 correndo · resto andando
             var female = rng.Next(2) == 0;
             world.AddChild(new Npc
             {
-                Name = $"Pedestre_{i}", Female = female, Position = position,
-                RotationDegrees = new Vector3(0, rng.Next(360), 0),
-                Outfit = Outfit.Random(rng, female),
+                Name = $"Pedestre_{i}", Female = female, Outfit = Outfit.Random(rng, female),
+                Position = At(Range(from, to)), RotationDegrees = new Vector3(0, rng.Next(360), 0),
+                RouteStart = kind < 0.15 ? null : At(from),
+                RouteEnd = kind < 0.15 ? null : At(to),
+                WalkSpeed = kind < 0.3 ? Range(3.8f, 5f) : Range(1.1f, 1.7f),
             });
+        }
+    }
+    /// <summary>
+    /// Teste ("--pose-test"): três bonecos de perfil para a câmera, animando no lugar
+    /// (parado, andando e correndo), para conferir as poses.
+    /// </summary>
+    private static void SpawnPoseTest(Node3D world)
+    {
+        // Direita da câmera no chão (a câmera isométrica olha de +X/+Z).
+        var right = new Vector3(1, 0, -1).Normalized();
+        var yaw = Mathf.Atan2(right.X, right.Z);
+        float[] speeds = { 0f, 1.6f, 5f };
+        for (var i = 0; i < speeds.Length; i++)
+        {
+            var model = new HumanModel
+            {
+                Name = $"Pose_{i}", Speed = speeds[i],
+                Outfit = new Outfit
+                {
+                    Skin = new Color("#e3b48f"), Hair = new Color("#2e2018"), Top = TopType.TShirt,
+                    TopColor = new Color("#ef476f"), Bottom = BottomType.Pants, BottomColor = new Color("#2b3f63"),
+                    ShoeColor = new Color("#f2f2ee"),
+                },
+                Position = right * (i - 1) * 1.6f + new Vector3(1.5f, 0, 1.5f),
+                Rotation = new Vector3(0, yaw, 0),
+            };
+            world.AddChild(model);
         }
     }
 

@@ -1,23 +1,24 @@
+using CidadeSandbox.World.Characters;
 using Godot;
 
 namespace CidadeSandbox.World;
 
 /// <summary>
-/// Jogador provisório: um cilindro que anda com WASD/setas (Shift corre).
+/// Jogador: o manequim masculino que anda com WASD/setas (Shift corre).
 /// O movimento é relativo à câmera, então "W" sempre vai para cima na tela.
 /// </summary>
 public partial class Player : CharacterBody3D
 {
-    private const float WalkSpeed = 5f;
-    private const float RunSpeed = 9f;
+    private const float WalkSpeed = 2.0f;  // andar (animação de caminhada)
+    private const float RunSpeed = 5.5f;   // Shift: correr
     private const float Gravity = 20f;
-    private const float Radius = 0.4f;
+    private const float Radius = 0.3f;
     private const float Height = 1.8f;
     private const float MaxStepHeight = 0.35f;
 
     public Camera3D CameraRef { get; set; }
 
-    private Node3D _visual;
+    private HumanModel _visual;
 
     public override void _Ready()
     {
@@ -29,23 +30,18 @@ public partial class Player : CharacterBody3D
             Position = new Vector3(0, Height / 2, 0),
         });
 
-        _visual = new Node3D { Name = "Visual" };
+        _visual = new HumanModel
+        {
+            Name = "Visual",
+            Outfit = new Outfit
+            {
+                Skin = new Color("#e3b48f"), Hair = new Color("#2e2018"),
+                Top = TopType.TShirt, TopColor = new Color("#ef476f"),
+                Bottom = BottomType.Pants, BottomColor = new Color("#2b3f63"),
+                ShoeColor = new Color("#f2f2ee"),
+            },
+        };
         AddChild(_visual);
-
-        _visual.AddChild(new MeshInstance3D
-        {
-            Mesh = new CylinderMesh { TopRadius = Radius, BottomRadius = Radius, Height = Height, RadialSegments = 16 },
-            MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color("#ef476f") },
-            Position = new Vector3(0, Height / 2, 0),
-        });
-
-        // "Nariz" para mostrar para onde o jogador está virado.
-        _visual.AddChild(new MeshInstance3D
-        {
-            Mesh = new BoxMesh { Size = new Vector3(0.25f, 0.25f, 0.3f) },
-            MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color("#ffd166") },
-            Position = new Vector3(0, Height * 0.75f, Radius + 0.1f),
-        });
     }
 
     public override void _PhysicsProcess(double delta)
@@ -72,6 +68,10 @@ public partial class Player : CharacterBody3D
         velocity.Y = IsOnFloor() ? 0f : velocity.Y - Gravity * dt;
         Velocity = velocity;
         MoveAndSlide();
+
+        var ground = GetRealVelocity();
+        ground.Y = 0;
+        _visual.Speed = ground.Length();
 
         if (direction.LengthSquared() > 0.01f)
         {

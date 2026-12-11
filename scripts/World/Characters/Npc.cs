@@ -3,33 +3,56 @@ using Godot;
 namespace CidadeSandbox.World.Characters;
 
 /// <summary>
-/// Personagem parado (por enquanto sem animação): o manequim masculino ou feminino gerado por
-/// tools/blender/make_character.py, pintado com as cores de um <see cref="Outfit"/>.
+/// Pedestre. Sem rota fica parado (respirando); com rota anda (ou corre) de
+/// <see cref="RouteStart"/> até <see cref="RouteEnd"/> e volta, sem fim. A frente do nó é +Z.
 /// </summary>
-public partial class Npc : StaticBody3D
+public partial class Npc : AnimatableBody3D
 {
     public bool Female { get; init; }
     public Outfit Outfit { get; init; }
+    public Vector3? RouteStart { get; init; }
+    public Vector3? RouteEnd { get; init; }
+    public float WalkSpeed { get; init; } = 1.4f;
+
+    private HumanModel _model;
+    private bool _towardEnd = true;
 
     public override void _Ready()
     {
-        var path = Female ? "res://assets/characters/female.glb" : "res://assets/characters/male.glb";
-        var model = GD.Load<PackedScene>(path).Instantiate<Node3D>();
-        AddChild(model);
-
-        var material = CharacterMaterial.Create(Outfit.ZoneColors());
-        foreach (var node in model.FindChildren("*", nameof(MeshInstance3D), owned: false))
-        {
-            var mesh = (MeshInstance3D)node;
-            mesh.MaterialOverride = material;
-            // Sombra dos dois lados das faces: as peças são finas e soltas, e assim nenhuma some da sombra.
-            mesh.CastShadow = GeometryInstance3D.ShadowCastingSetting.DoubleSided;
-        }
-
+        SyncToPhysics = false;
+        _model = new HumanModel { Name = "Model", Female = Female, Outfit = Outfit };
+        AddChild(_model);
         AddChild(new CollisionShape3D
         {
             Shape = new CapsuleShape3D { Radius = 0.3f, Height = 1.8f },
             Position = new Vector3(0, 0.9f, 0),
         });
+    }
+
+    public override void _PhysicsProcess(double delta)
+    {
+        if (RouteStart is not { } start || RouteEnd is not { } end)
+            return;
+
+        var dt = (float)delta;
+        var target = _towardEnd ? end : start;
+        var toTarget = target - GlobalPosition;
+        toTarget.Y = 0;
+        if (toTarget.Length() < 0.2f)
+        {
+            _towardEnd = !_towardEnd;
+            return;
+        }
+
+        var direction = toTarget.Normalized();
+        var targetYaw = Mathf.Atan2(direction.X, direction.Z);
+        var yaw = Mathf.LerpAngle(Rotation.Y, targetYaw, 1f - Mathf.Exp(-6f * dt));
+        Rotation = new Vector3(0, yaw, 0);
+
+        // Só anda depois de virar quase toda para o destino (na volta, gira no lugar).
+        var facing = new Vector3(Mathf.Sin(yaw), 0, Mathf.Cos(yaw)).Dot(direction);
+        var speed = facing > 0.7f ? WalkSpeed : 0f;
+        GlobalPosition += direction * speed * dt;
+        _model.Speed = speed;
     }
 }
