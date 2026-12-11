@@ -19,6 +19,7 @@ public partial class Ground : StaticBody3D
         {
             AlbedoTexture = CheckerTexture(new Color("#8a9a7b"), new Color("#7d8d6f")),
             Uv1Scale = new Vector3(Size / (TileSize * 2), Size / (TileSize * 2), 1),
+            TextureFilter = BaseMaterial3D.TextureFilterEnum.NearestWithMipmaps, // bordas nítidas na baixa resolução
         };
 
         AddChild(new MeshInstance3D

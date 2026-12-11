@@ -5,14 +5,31 @@ namespace CidadeSandbox.World;
 
 /// <summary>
 /// Cena de jogo: chão, cruzamento com prédios, iluminação, jogador (cilindro), câmera e HUD.
+/// O mundo 3D é desenhado pelo <see cref="PixelRenderer"/> em baixa resolução (visual pixel art);
+/// o HUD fica em resolução cheia por cima.
 /// Esc volta ao menu principal.
 /// </summary>
-public partial class Game : Node3D
+public partial class Game : Node
 {
     private const string MenuScene = "res://scenes/MainMenu.tscn";
 
+    private PixelRenderer _renderer;
     private IsoCamera _camera;
     private bool _devWalk;
+    private Player _player;
+
+    public override void _Process(double delta)
+    {
+        // Teste "--trace": posição na tela (pixels reais) do jogador e de um ponto fixo do chão, a cada frame.
+        if (!DevArgs.Has("--trace") || _player == null)
+            return;
+        // Simula o que aparece: o ponto cai num pixel inteiro da renderização, que é ampliado e deslocado.
+        var scale = _renderer.Scale;
+        Vector2 OnScreen(Vector3 p) => _camera.UnprojectPosition(p).Floor() * scale + _renderer.DisplayOffset;
+        var player = OnScreen(_player.GetGlobalTransformInterpolated().Origin + Vector3.Up);
+        var ground = OnScreen(new Vector3(-20, 0, -20));
+        GD.Print($"[trace] {player.X:F1} {player.Y:F1} {ground.X:F1} {ground.Y:F1} {delta * 1000:F1}");
+    }
 
     public override void _PhysicsProcess(double delta)
     {
@@ -29,22 +46,35 @@ public partial class Game : Node3D
     {
         InputSetup.Ensure();
 
-        AddChild(new Ground { Name = "Ground" });
-        StreetBuilder.Build(this);
-        BuildLighting();
+        _renderer = new PixelRenderer { Name = "PixelRenderer" };
+        AddChild(_renderer);
+        var world = _renderer.World;
+
+        world.AddChild(new Ground { Name = "Ground" });
+        StreetBuilder.Build(world);
+        BuildLighting(world);
 
         var player = new Player { Name = "Player", Position = new Vector3(0, 0.1f, 0) };
-        AddChild(player);
+        world.AddChild(player);
 
         _camera = new IsoCamera { Name = "Camera", Target = player };
-        AddChild(_camera);
+        world.AddChild(_camera);
         player.CameraRef = _camera;
+        _renderer.Camera = _camera;
+        _camera.PixelSnap = !DevArgs.Has("--no-snap"); // teste: compara sem o encaixe
 
         AddChild(new OcclusionFader { Name = "OcclusionFader", Target = player, CameraRef = _camera });
 
         BuildHud();
 
         _devWalk = DevArgs.Has("--walk");
+        _player = player;
+        if (DevArgs.Has("--trace"))
+        {
+            ProcessPriority = 100; // mede depois de câmera e jogador atualizarem
+            GD.Print($"[DevArgs] monitor: {DisplayServer.ScreenGetRefreshRate():F2} Hz · resolução: {DisplayServer.ScreenGetSize()} · " +
+                     $"max_fps: {Engine.MaxFps} · vsync: {DisplayServer.WindowGetVsyncMode()} · física: {Engine.PhysicsTicksPerSecond} Hz");
+        }
         DevArgs.CaptureIfRequested(this, "--shot-game", 2.5,
             () => GD.Print($"[DevArgs] posição do jogador: {player.GlobalPosition} · FPS: {Engine.GetFramesPerSecond()}"));
     }
@@ -70,7 +100,7 @@ public partial class Game : Node3D
         }
     }
 
-    private void BuildLighting()
+    private static void BuildLighting(Node3D world)
     {
         // Sol de fim de tarde, vindo de um ângulo que ilumina as faces viradas para a câmera de forma diferente.
         var sun = new DirectionalLight3D
@@ -82,7 +112,7 @@ public partial class Game : Node3D
             DirectionalShadowMaxDistance = 120f,
             RotationDegrees = new Vector3(-50, 75, 0),
         };
-        AddChild(sun);
+        world.AddChild(sun);
 
         var env = new Godot.Environment
         {
@@ -92,7 +122,7 @@ public partial class Game : Node3D
             AmbientLightColor = new Color("#c4cfe8"),
             AmbientLightEnergy = 0.7f,
         };
-        AddChild(new WorldEnvironment { Name = "Environment", Environment = env });
+        world.AddChild(new WorldEnvironment { Name = "Environment", Environment = env });
     }
 
     private void BuildHud()
