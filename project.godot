@@ -9,6 +9,7 @@ config/name="Cidade Sandbox"
 config/description="Protótipo de jogo de mundo aberto isométrico em 3D low poly com visual pixel art."
 config/version="0.1.0"
 run/main_scene="res://scenes/MainMenu.tscn"
+run/max_fps=60
 config/features=PackedStringArray("4.7", "C#", "Forward Plus")
 
 [display]

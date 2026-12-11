@@ -20,6 +20,7 @@ public partial class MainMenu : Control
     private Control _mainButtons;
     private Control _optionsPanel;
     private Button _playButton;
+    private Control _optionsFirst;
 
     public override void _Ready()
     {
@@ -35,7 +36,11 @@ public partial class MainMenu : Control
             return;
         }
 
-        Callable.From(() => _playButton.GrabFocus()).CallDeferred();
+        Callable.From(() =>
+        {
+            if (DevArgs.Has("--options")) ShowOptions(true); // teste: abre direto em Opções
+            else _playButton.GrabFocus();
+        }).CallDeferred();
         DevArgs.CaptureIfRequested(this, "--shot-menu");
     }
 
@@ -160,11 +165,42 @@ public partial class MainMenu : Control
         column.AddChild(options);
         _optionsPanel = options;
 
+        options.AddChild(SectionTitle("Gráficos"));
+
         var fullscreen = new CheckButton { Text = "Tela cheia (F11)", ButtonPressed = GameSettings.Fullscreen };
         fullscreen.AddThemeFontSizeOverride("font_size", 30);
         fullscreen.AddThemeColorOverride("font_color", Cream);
         fullscreen.Toggled += on => GameSettings.SetFullscreen(on);
         options.AddChild(fullscreen);
+        _optionsFirst = fullscreen;
+
+        // Limite de FPS: 30 / 60 / 90 / 120.
+        var fps = MakeDropdown();
+        foreach (var value in GameSettings.FpsOptions)
+            fps.AddItem($"{value} FPS", value);
+        fps.Select(fps.GetItemIndex(GameSettings.MaxFps));
+        fps.ItemSelected += index => GameSettings.SetMaxFps(fps.GetItemId((int)index));
+        options.AddChild(SettingRow("Limite de FPS", fps));
+
+        // Modo: fixo (VSync) ou variável.
+        var mode = MakeDropdown();
+        mode.AddItem("Fixo", 1);
+        mode.AddItem("Variável", 0);
+        mode.Select(mode.GetItemIndex(GameSettings.FixedFps ? 1 : 0));
+        mode.ItemSelected += index => GameSettings.SetFixedFps(mode.GetItemId((int)index) == 1);
+        options.AddChild(SettingRow("Modo do FPS", mode));
+
+        var hint = new Label
+        {
+            Text = "Fixo: sincronizado com o monitor (VSync), imagem estável.\nVariável: sobe livre até o limite e pode oscilar.",
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        hint.AddThemeFontSizeOverride("font_size", 20);
+        hint.AddThemeColorOverride("font_color", Cream);
+        hint.AddThemeColorOverride("font_outline_color", Ink);
+        hint.AddThemeConstantOverride("outline_size", 8);
+        options.AddChild(hint);
+
         options.AddChild(MakeButton("Voltar", () => ShowOptions(false)));
 
         var version = new Label
@@ -197,6 +233,45 @@ public partial class MainMenu : Control
         return button;
     }
 
+    private static Label SectionTitle(string text)
+    {
+        var label = new Label { Text = text, HorizontalAlignment = HorizontalAlignment.Center };
+        label.AddThemeFontSizeOverride("font_size", 36);
+        label.AddThemeColorOverride("font_color", Gold);
+        label.AddThemeColorOverride("font_outline_color", Ink);
+        label.AddThemeConstantOverride("outline_size", 10);
+        return label;
+    }
+
+    /// <summary>Linha "nome da opção ......... [seletor]".</summary>
+    private static HBoxContainer SettingRow(string text, Control control)
+    {
+        var row = new HBoxContainer { CustomMinimumSize = new Vector2(520, 0) };
+        row.AddThemeConstantOverride("separation", 20);
+        var label = new Label { Text = text, SizeFlagsHorizontal = SizeFlags.ExpandFill, VerticalAlignment = VerticalAlignment.Center };
+        label.AddThemeFontSizeOverride("font_size", 30);
+        label.AddThemeColorOverride("font_color", Cream);
+        row.AddChild(label);
+        row.AddChild(control);
+        return row;
+    }
+
+    private static OptionButton MakeDropdown()
+    {
+        var dropdown = new OptionButton { CustomMinimumSize = new Vector2(200, 56) };
+        dropdown.AddThemeFontSizeOverride("font_size", 28);
+        dropdown.AddThemeColorOverride("font_color", Cream);
+        dropdown.AddThemeColorOverride("font_hover_color", Ink);
+        dropdown.AddThemeColorOverride("font_focus_color", Ink);
+        dropdown.AddThemeColorOverride("font_pressed_color", Ink);
+        dropdown.AddThemeStyleboxOverride("normal", Box(new Color(Ink, 0.85f), Gold));
+        dropdown.AddThemeStyleboxOverride("hover", Box(Gold, Pink));
+        dropdown.AddThemeStyleboxOverride("focus", Box(Gold, Pink));
+        dropdown.AddThemeStyleboxOverride("pressed", Box(Pink, Gold));
+        dropdown.GetPopup().AddThemeFontSizeOverride("font_size", 26);
+        return dropdown;
+    }
+
     private static StyleBoxFlat Box(Color background, Color border)
     {
         var box = new StyleBoxFlat { BgColor = background, BorderColor = border };
@@ -209,7 +284,7 @@ public partial class MainMenu : Control
     {
         _mainButtons.Visible = !show;
         _optionsPanel.Visible = show;
-        var focus = show ? _optionsPanel.GetChild<Control>(0) : _playButton;
+        var focus = show ? _optionsFirst : _playButton;
         focus.GrabFocus();
     }
 

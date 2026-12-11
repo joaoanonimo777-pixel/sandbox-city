@@ -39,6 +39,10 @@ public static class StreetBuilder
             Box(city, new Vector3(sx * center, SidewalkHeight / 2, sz * center), new Vector3(arm, SidewalkHeight, arm),
                 SidewalkMaterial, solid: true);
 
+            // A calçada de baixo na tela (mais perto da câmera, quadrante +X/+Z) fica sem prédios.
+            if (sx > 0 && sz > 0)
+                continue;
+
             // Três prédios por quadrante: esquina, ao longo da rua X e ao longo da rua Z.
             Building(city, sx, sz, lotStart, lotStart, new Vector3(12, 20, 12));
             Building(city, sx, sz, lotStart + 14, lotStart, new Vector3(14, 12, 12));

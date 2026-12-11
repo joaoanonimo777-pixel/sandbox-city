@@ -46,7 +46,7 @@ public partial class Game : Node3D
 
         _devWalk = DevArgs.Has("--walk");
         DevArgs.CaptureIfRequested(this, "--shot-game", 2.5,
-            () => GD.Print($"[DevArgs] posição do jogador: {player.GlobalPosition}"));
+            () => GD.Print($"[DevArgs] posição do jogador: {player.GlobalPosition} · FPS: {Engine.GetFramesPerSecond()}"));
     }
 
     public override void _UnhandledInput(InputEvent e)
