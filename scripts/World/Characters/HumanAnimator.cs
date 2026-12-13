@@ -16,8 +16,26 @@ namespace CidadeSandbox.World.Characters;
 public sealed class HumanAnimator
 {
     // Mistura: abaixo de ~2,6 m/s é andar; acima de ~4,5 m/s é correr.
-    private const float RunBlendStart = 2.6f;
-    private const float RunBlendEnd = 4.5f;
+    private const float RunBlendStart = 2.4f;
+    private const float RunBlendEnd = 4.8f;
+
+    /// <summary>Ritmo da respiração parada (radianos por segundo; um ciclo ≈ 3,9 s).</summary>
+    public const float BreathRate = 1.6f;
+
+    /// <summary>Quanto o tronco sobe ao respirar: 1 pixel do sprite (a 34 px/m, vendo de 40°, e com
+    /// o modelo escalado 1,25x).</summary>
+    private const float BreathHeight = 1f / (34f * 0.766f) / 1.25f;
+
+    /// <summary>Fixa a respiração (0 = solto, 1 = cheio); o gerador de sprites usa só 0 e 1, para
+    /// o tronco ficar exatamente 1 pixel acima.</summary>
+    public float? BreathLift { get; set; }
+
+    // Pose parada relaxada (graus).
+    private const float IdleLegSpread = 5f;    // cada coxa abre para fora
+    private const float IdleKnee = 4f;        // os dois joelhos levemente dobrados
+    private const float IdleSlouch = 2f;      // coluna relaxada para frente
+    private const float IdleArmIn = 7f;        // braços para perto da cintura
+    private const float IdleElbow = 12f;      // cotovelo levemente dobrado
 
     public float Speed { get; set; }
 
@@ -61,30 +79,37 @@ public sealed class HumanAnimator
         _run = Mathf.Lerp(_run, runTarget, 1f - Mathf.Exp(-8f * dt));
 
         // Comprimento de um ciclo (dois passos): passada mais longa correndo.
-        var cycle = Mathf.Lerp(1.45f, 2.7f, _run);
+        var cycle = Mathf.Lerp(1.3f, 2.6f, _run);
         _phase = (_phase + Speed * dt / cycle) % 1f;
 
         float W(float walk, float run) => Mathf.Lerp(walk, run, _run) * _move;
         const float Deg = Mathf.Pi / 180f;
 
         // Pernas: direita (0) e esquerda (1) defasadas meio ciclo.
-        var thighAmp = W(22f, 36f) * Deg;
-        var thighBias = W(0f, 12f) * Deg;  // correndo, a coxa trabalha mais à frente
-        var kneeBase = W(4f, 22f) * Deg;
-        var kneeSwing = W(55f, 105f) * Deg;
+        // Andando, a perna trabalha mais à frente do corpo: a de trás estica pouco (contida)
+        // e a da frente alcança o passo. Correndo, o mesmo, com mais amplitude.
+        var still = 1f - _move;   // 1 parado .. 0 em movimento
+        var thighAmp = W(18f, 36f) * Deg;
+        var thighBias = W(6f, 12f) * Deg;
+        var kneeBase = W(5f, 22f) * Deg;
+        var kneeSwing = W(40f, 105f) * Deg;
         var reach = new float[2];
         for (var i = 0; i < 2; i++)
         {
             var p = (_phase + i * 0.5f) * Mathf.Tau;
             var thigh = thighBias + thighAmp * Mathf.Sin(p);
-            // O joelho dobra logo depois que o pé sai do chão (calcanhar sobe para trás), vai
-            // abrindo enquanto a coxa vem para frente e quase estica no apoio.
-            var fold = 0.5f + 0.5f * Mathf.Cos(p + 0.9f);
+            // O joelho dobra no balanço e quase estica no apoio. Correndo, a dobra vem logo que o
+            // pé sai do chão (calcanhar sobe para trás); andando, vem mais tarde, com a coxa já
+            // passando embaixo do corpo, para o pé subir ali e não ficar "chutando" para trás.
+            var fold = 0.5f + 0.5f * Mathf.Cos(p + Mathf.Lerp(0.2f, 0.9f, _run));
             var knee = -(kneeBase + kneeSwing * fold * fold);
             var foot = -(thigh + knee) * 0.75f;   // pé tende a ficar paralelo ao chão
-            _thigh[i].Set(thigh);
-            _shin[i].Set(knee);
-            _foot[i].Set(foot);
+            // Parado e relaxado: as duas pernas iguais, um pouco abertas e com o joelho levemente dobrado.
+            var outward = (i == 0 ? 1f : -1f) * IdleLegSpread * Deg * still;
+            var relaxKnee = -IdleKnee * Deg * still;
+            _thigh[i].Set(thigh - relaxKnee * 0.5f, 0f, default, outward);
+            _shin[i].Set(knee + relaxKnee);
+            _foot[i].Set(foot + relaxKnee * -0.5f, 0f, default, -outward);
             reach[i] = _thighLen * Mathf.Cos(thigh) + _shinLen * Mathf.Cos(thigh + knee);
         }
 
@@ -95,14 +120,20 @@ public sealed class HumanAnimator
         _hips.Set(0f, Mathf.Sin(p2) * W(5f, 8f) * Deg, new Vector3(sway, -drop, 0f));
 
         // Tronco: inclina para frente ao correr e gira ao contrário do quadril.
-        var breathe = Mathf.Sin(_time * 1.6f) * (1f - _move) * 1.2f * Deg;
-        _spine.Set(-W(2f, 7f) * Deg, -Mathf.Sin(p2) * W(4f, 7f) * Deg);
-        _chest.Set(-W(1f, 5f) * Deg - breathe, -Mathf.Sin(p2) * W(3f, 6f) * Deg);
-        _neck.Set(W(2f, 8f) * Deg + breathe * 0.5f);
-        _head.Set(W(1f, 4f) * Deg);
+        // Respirando, só o tronco sobe (até 1 pixel do sprite) e desce, sem girar nada: tronco,
+        // trapézio e pescoço sobem; a cabeça (rosto, óculos, tapa-olho), braços e pernas ficam
+        // parados (descem o mesmo tanto que o tronco sobe), e a tatuagem do peito/costas só se
+        // desloca, sem deformar. A subida é na vertical do modelo (não nos eixos de cada osso, que
+        // mudam entre o esqueleto do homem e o da mulher).
+        var breathAmount = BreathLift ?? (Mathf.Sin(_time * BreathRate) * 0.5f + 0.5f);
+        var lift = new Vector3(0f, breathAmount * (1f - _move) * BreathHeight, 0f);
+        _spine.Set(-W(2f, 7f) * Deg + IdleSlouch * Deg * still, -Mathf.Sin(p2) * W(4f, 7f) * Deg, _spine.ToParentSpace(lift));
+        _chest.Set(-W(1f, 5f) * Deg, -Mathf.Sin(p2) * W(3f, 6f) * Deg);
+        _neck.Set(W(2f, 8f) * Deg);
+        _head.Set(W(1f, 4f) * Deg, 0f, _head.ToParentSpace(-lift));
 
         // Braços: balançam ao contrário da perna do mesmo lado; correndo, cotovelo bem dobrado.
-        var armAmp = W(18f, 28f) * Deg;
+        var armAmp = W(14f, 26f) * Deg;
         var armBias = W(0f, 4f) * Deg;
         for (var i = 0; i < 2; i++)
         {
@@ -110,9 +141,11 @@ public sealed class HumanAnimator
             var swing = armBias - armAmp * Mathf.Sin(p);
             // Cotovelo: quase reto andando (dobra um pouco quando o braço vem à frente); ~80° correndo,
             // abrindo um pouco quando o braço vai para trás, para a mão nunca subir acima do peito.
-            var elbow = Mathf.Lerp(8f * Deg + Mathf.Max(0f, swing) * 0.6f, 75f * Deg + Mathf.Min(0f, swing) * 0.5f, _run);
-            elbow = Mathf.Lerp(6f * Deg, elbow, _move) + breathe * 0.3f;
-            _upperArm[i].Set(swing);
+            var elbow = Mathf.Lerp(8f * Deg + Mathf.Max(0f, swing) * 0.3f, 75f * Deg + Mathf.Min(0f, swing) * 0.5f, _run);
+            elbow = Mathf.Lerp(IdleElbow * Deg, elbow, _move);
+            // Parado: braços encostados perto da cintura.
+            var armIn = (i == 0 ? -1f : 1f) * IdleArmIn * Deg * still;
+            _upperArm[i].Set(swing, 0f, _upperArm[i].ToParentSpace(-lift), armIn);
             _forearm[i].Set(elbow);
         }
     }
@@ -127,7 +160,7 @@ public sealed class HumanAnimator
         private readonly int _bone;
         private readonly Quaternion _restRotation;
         private readonly Vector3 _restPosition;
-        private readonly Vector3 _side, _up;
+        private readonly Vector3 _side, _up, _front;
 
         public Vector3 RestOrigin { get; }
 
@@ -146,11 +179,20 @@ public sealed class HumanAnimator
             // Frente do modelo é -Z: girar +X leva o que aponta para baixo para a frente.
             _side = (toLocal * Vector3.Right).Normalized();
             _up = (toLocal * Vector3.Up).Normalized();
+            _front = (toLocal * Vector3.Back).Normalized();
         }
 
-        public void Set(float hinge, float twist = 0f, Vector3 offset = default)
+        /// <param name="roll">Giro no eixo da frente (positivo leva para a direita do modelo, +X).</param>
+        /// <summary>Um deslocamento do esqueleto (eixos do modelo) nos eixos do osso pai (onde a posição do osso é medida).</summary>
+        public Vector3 ToParentSpace(Vector3 offset)
         {
-            var rotation = _restRotation * new Quaternion(_side, hinge) * new Quaternion(_up, twist);
+            var parent = _skeleton.GetBoneParent(_bone);
+            return parent < 0 ? offset : _skeleton.GetBoneGlobalPose(parent).Basis.Inverse() * offset;
+        }
+
+        public void Set(float hinge, float twist = 0f, Vector3 offset = default, float roll = 0f)
+        {
+            var rotation = _restRotation * new Quaternion(_front, roll) * new Quaternion(_side, hinge) * new Quaternion(_up, twist);
             _skeleton.SetBonePoseRotation(_bone, rotation);
             _skeleton.SetBonePosePosition(_bone, _restPosition + offset);
         }

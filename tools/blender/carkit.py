@@ -100,6 +100,7 @@ def hull(bm, points, mat):
     if loose:
         bmesh.ops.delete(bm, geom=loose, context="VERTS")
     tag(faces, mat)
+    return faces
 
 
 def mirrored(points):

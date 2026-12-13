@@ -20,12 +20,11 @@ public partial class Npc : AnimatableBody3D
     public override void _Ready()
     {
         SyncToPhysics = false;
-        _model = new HumanModel { Name = "Model", Female = Female, Outfit = Outfit };
-        AddChild(_model);
+        AddChild(_model = new HumanModel { Name = "Model", StartFemale = Female, StartOutfit = Outfit });
         AddChild(new CollisionShape3D
         {
-            Shape = new CapsuleShape3D { Radius = 0.3f, Height = 1.8f },
-            Position = new Vector3(0, 0.9f, 0),
+            Shape = new CapsuleShape3D { Radius = 0.3f * HumanModel.Scale, Height = 1.8f * HumanModel.Scale },
+            Position = new Vector3(0, 0.9f * HumanModel.Scale, 0),
         });
     }
 

@@ -25,6 +25,10 @@ WHEEL_X = 0.83
 FRONT_AXLE = 1.22
 REAR_AXLE = -1.42
 ARCH_RADIUS = 0.41
+# Largura: o carro é modelado largo e depois estreitado por igual, para ficar mais compacto que o
+# muscle car (meio e traseira não podem passar dele). As rodas mantêm a largura do pneu.
+NARROW = 0.86
+FRAME_WIDTH = 0.04   # largura da moldura preta em volta dos vidros (m)
 
 PAINT = material("Paint", "#d42a1c", roughness=0.35)
 ROOF = material("Roof", "#16171b", roughness=0.3)
@@ -50,9 +54,9 @@ STATIONS = [
     (-0.25, [(0, 0.14), (0.84, 0.14), (0.88, 0.38), (0.90, 0.66), (0.84, 0.86), (0.55, 1.17), (0, 1.19)]),
     (-0.70, [(0, 0.14), (0.90, 0.14), (0.96, 0.38), (0.97, 0.68), (0.90, 0.88), (0.50, 1.12), (0, 1.14)]),
     (-1.15, [(0, 0.14), (0.93, 0.14), (0.98, 0.38), (0.99, 0.70), (0.94, 0.92), (0.42, 1.00), (0, 1.00)]),
-    (-1.70, [(0, 0.16), (0.92, 0.16), (0.97, 0.38), (0.97, 0.72), (0.92, 0.95), (0.45, 0.93), (0, 0.92)]),
-    (-2.10, [(0, 0.22), (0.86, 0.22), (0.90, 0.40), (0.90, 0.72), (0.86, 0.93), (0.45, 0.91), (0, 0.90)]),
-    (-2.27, [(0, 0.32), (0.80, 0.32), (0.84, 0.42), (0.84, 0.70), (0.80, 0.88), (0.42, 0.87), (0, 0.86)]),
+    (-1.62, [(0, 0.16), (0.92, 0.16), (0.97, 0.38), (0.97, 0.72), (0.92, 0.95), (0.45, 0.93), (0, 0.92)]),
+    (-1.92, [(0, 0.22), (0.86, 0.22), (0.90, 0.40), (0.90, 0.72), (0.86, 0.93), (0.45, 0.91), (0, 0.90)]),
+    (-2.06, [(0, 0.32), (0.80, 0.32), (0.84, 0.42), (0.84, 0.70), (0.80, 0.88), (0.42, 0.87), (0, 0.86)]),
 ]
 
 # Materiais da parte de cima (segmento 4 = lateral da cabine, 5 = topo), por faixa entre seções.
@@ -60,7 +64,8 @@ UPPER = {
     4: (GLASS, GLASS),   # vidro lateral dianteiro + para-brisa
     5: (GLASS, ROOF),    # vidro lateral + teto
     6: (GLASS, ROOF),
-    7: (ROOF, GLASS),    # coluna traseira preta + vidro traseiro
+    7: (ROOF, GLASS),    # coluna traseira preta (curva) + vidro traseiro
+    8: (PAINT, DARK),    # para-lamas traseiros na cor do carro; tampa do motor escura no meio
 }
 
 
@@ -116,11 +121,11 @@ def build_details(bm):
         # Entradas de ar verticais em triângulo sob os faróis.
         decal(bm, tree, [(s * x, 3, z) for x, z in ((0.46, 0.39), (0.68, 0.39), (0.56, 0.21))],
               back, DARK)
-        # Fendas no capô traseiro.
+        # Grelhas na tampa do motor (mais escuras que a tampa).
         decal(bm, tree, [(s * x, y, 2) for x, y in ((0.10, -1.28), (0.30, -1.28), (0.30, -1.36), (0.10, -1.36))],
-              down, DARK)
+              down, UNDER)
         decal(bm, tree, [(s * x, y, 2) for x, y in ((0.10, -1.44), (0.30, -1.44), (0.30, -1.52), (0.10, -1.52))],
-              down, DARK)
+              down, UNDER)
 
         # Retrovisor preto num braço fino.
         box(bm, (s * 0.92, 0.80, 0.90), (0.12, 0.04, 0.03), ROOF)
@@ -129,20 +134,59 @@ def build_details(bm):
         # Traseira: lanternas finas no alto, escapamentos altos e centrais, aletas do difusor.
         decal(bm, tree, [(s * x, -3, z) for x, z in ((0.20, 0.79), (0.78, 0.80), (0.78, 0.84), (0.20, 0.82))],
               front, TAILLIGHT)
-        cylinder(bm, (s * 0.14, -2.285, 0.66), 0.065, 0.06, EXHAUST, axis="Y")
+        cylinder(bm, (s * 0.14, -2.075, 0.66), 0.065, 0.06, EXHAUST, axis="Y")
         for x in (0.22, 0.42):
-            box(bm, (s * x, -2.17, 0.24), (0.025, 0.30, 0.16), UNDER)
+            box(bm, (s * x, -1.98, 0.24), (0.025, 0.24, 0.16), UNDER)
 
     # Faixa escura sob o nariz (entrada central) e placa traseira lisa.
     decal(bm, tree, [(x, 3, z) for x, z in ((-0.40, 0.33), (0.40, 0.33), (0.44, 0.22), (-0.44, 0.22))],
           back, DARK)
-    box(bm, (0, -2.285, 0.47), (0.40, 0.02, 0.10), PLATE)
+    box(bm, (0, -2.075, 0.47), (0.40, 0.02, 0.10), PLATE)
+
+
+def frame_glass(bm):
+    """Moldura preta (cor do teto) em volta de cada vidro: para-brisa, vidros laterais e traseiro.
+    Desenha as colunas e a borda do vidro, que senão some no fumê escuro, mesmo em pixels."""
+    # Coluna A: desce do canto do teto até a cintura, rente ao retrovisor (frente da porta).
+    # A lateral do para-brisa é cortada na diagonal: o triângulo da frente fica no para-brisa,
+    # o de trás vira o começo do vidro lateral.
+    for f in [f for f in bm.faces if f.material_index == GLASS and f.calc_center_median().y > 0.22
+              and abs(f.calc_center_median().x) > 0.7]:
+        waist_front = max(f.verts, key=lambda v: (v.co.y, abs(v.co.x)))
+        roof_back = max((v for v in f.verts if v.co.y < 0.3), key=lambda v: v.co.z)
+        bmesh.ops.connect_verts(bm, verts=[waist_front, roof_back])
+
+    groups = {}
+    for f in [f for f in bm.faces if f.material_index == GLASS]:
+        # Para-brisa, vidro traseiro e vidros laterais (cada um com a sua moldura).
+        c = f.calc_center_median()
+        side = "right" if c.x > 0 else "left"
+        if c.y < -0.70:
+            key = "rear"
+        elif c.y > 0.22 and not any(v.co.y < 0.3 and v.co.z < 1.0 for v in f.verts):
+            key = "front"
+        else:
+            key = side
+        groups.setdefault(key, []).append(f)
+    for faces in groups.values():
+        ring = bmesh.ops.inset_region(bm, faces=faces, thickness=FRAME_WIDTH, use_even_offset=True)["faces"]
+        for f in ring:
+            f.material_index = ROOF
+
+
+def narrow(body):
+    """Estreita a carroceria (e a posição das rodas) pelo fator NARROW."""
+    for v in body.data.vertices:
+        v.co.x *= NARROW
+    for child in body.children:
+        child.location.x *= NARROW
 
 
 def main():
     clear_scene()
     bm = bmesh.new()
     loft(bm, STATIONS, segment_material)
+    frame_glass(bm)
     body = to_object("Body", bm)
     boolean_cut(body, wheel_cutters())
     add_to_object(body, build_details)
@@ -151,6 +195,7 @@ def main():
                        ("Wheel_RL", -WHEEL_X, REAR_AXLE), ("Wheel_RR", WHEEL_X, REAR_AXLE)):
         wheel(name, body, x, y, WHEEL_RADIUS, WHEEL_WIDTH, TIRE, RIM, UNDER, rim_radius_ratio=0.74)
 
+    narrow(body)
     finish("supercar")
 
 

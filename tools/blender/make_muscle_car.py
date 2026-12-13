@@ -29,7 +29,7 @@ BOTTOM_Z = 0.28
 PAINT = material("Paint", "#2a9d8f", roughness=0.45)
 PAINT_DARK = material("PaintDark", "#1d6f66", roughness=0.5)
 STRIPE = material("Stripe", "#f4f1de", roughness=0.5)
-GLASS = material("Glass", "#1f2a36", roughness=0.15)
+GLASS = material("Glass", "#1f2a36", roughness=0.15)  # no jogo, o shader de vidro (CarGlass) pinta por cima
 CHROME = material("Chrome", "#d9dde2", metallic=0.8, roughness=0.3)
 UNDER = material("Underbody", "#1a1a1d")
 GRILLE = material("Grille", "#26262b")

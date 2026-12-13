@@ -4,21 +4,35 @@ using Godot;
 namespace CidadeSandbox.World;
 
 /// <summary>
-/// Jogador: o manequim masculino que anda com WASD/setas (Shift corre).
+/// Jogador: o manequim que anda com WASD/setas. Como no GTA: segurar a direção anda, um toque no
+/// Shift troca para trote (outro toque volta a andar) e segurar o Shift corre. Parar volta a andar.
 /// O movimento é relativo à câmera, então "W" sempre vai para cima na tela.
 /// </summary>
 public partial class Player : CharacterBody3D
 {
-    private const float WalkSpeed = 2.0f;  // andar (animação de caminhada)
-    private const float RunSpeed = 5.5f;   // Shift: correr
+    private const float WalkSpeed = 2.0f;  // andar
+    private const float JogSpeed = 3.4f;   // trote (toque no Shift)
+    private const float RunSpeed = 5.0f;   // correr (segurando o Shift)
+    private const float TapTime = 0.25f;   // Shift solto antes disso = toque
+    private const float Acceleration = 9f; // m/s² para trocar de passo sem tranco
+    private const float Braking = 40f;     // m/s² ao soltar: para em ~0,1 s, sem deslizar
+    private const float ReleaseGrace = 0.09f; // soltando uma diagonal: as duas teclas raramente saem juntas
     private const float Gravity = 20f;
-    private const float Radius = 0.3f;
-    private const float Height = 1.8f;
+    private const float Radius = 0.3f * HumanModel.Scale;
+    private const float Height = 1.8f * HumanModel.Scale;
     private const float MaxStepHeight = 0.35f;
 
     public Camera3D CameraRef { get; set; }
 
     private HumanModel _visual;
+    private bool _jogging;
+    private float _sprintHeld = -1f;   // tempo segurando o Shift (-1 = solto)
+    private float _speed;
+    private Vector3 _lastDirection;
+    private bool _wasDiagonal;
+    private float _releaseTimer;
+
+    public HumanModel Visual => _visual;
 
     public override void _Ready()
     {
@@ -33,7 +47,7 @@ public partial class Player : CharacterBody3D
         _visual = new HumanModel
         {
             Name = "Visual",
-            Outfit = new Outfit
+            StartOutfit = new Outfit
             {
                 Skin = new Color("#e3b48f"), Hair = new Color("#2e2018"),
                 Top = TopType.TShirt, TopColor = new Color("#ef476f"),
@@ -58,13 +72,47 @@ public partial class Player : CharacterBody3D
             direction = (right * input.X - forward * input.Y).LimitLength(1f);
         }
 
-        var speed = Input.IsActionPressed("sprint") ? RunSpeed : WalkSpeed;
-        if (IsOnFloor() && direction != Vector3.Zero)
-            TryStepUp(direction * speed * dt);
+        // Soltando uma diagonal (ex.: W+D), uma tecla sai um ou dois quadros antes da outra. Sem esta
+        // espera, o boneco virava para o lado da tecla que ficou e parava olhando para lá.
+        var diagonal = input.X != 0 && input.Y != 0;
+        if (_wasDiagonal && !diagonal && direction != Vector3.Zero && _releaseTimer < ReleaseGrace)
+        {
+            _releaseTimer += dt;
+            direction = _lastDirection;
+        }
+        else
+        {
+            _releaseTimer = 0f;
+            _wasDiagonal = diagonal;
+        }
+
+        var moving = direction != Vector3.Zero;
+        if (Input.IsActionJustPressed("sprint"))
+            _sprintHeld = 0f;
+        else if (_sprintHeld >= 0f && Input.IsActionPressed("sprint"))
+            _sprintHeld += dt;
+        if (Input.IsActionJustReleased("sprint"))
+        {
+            if (_sprintHeld is >= 0f and < TapTime && moving)
+                _jogging = !_jogging;
+            _sprintHeld = -1f;
+        }
+        if (!moving)
+            _jogging = false;
+
+        var running = _sprintHeld >= TapTime;
+        var targetSpeed = !moving ? 0f : running ? RunSpeed : _jogging ? JogSpeed : WalkSpeed;
+        _speed = Mathf.MoveToward(_speed, targetSpeed, (moving ? Acceleration : Braking) * dt);
+        if (moving)
+            _lastDirection = direction;
+        var motion = _lastDirection * _speed;
+
+        if (IsOnFloor() && moving)
+            TryStepUp(motion * dt);
 
         var velocity = Velocity;
-        velocity.X = direction.X * speed;
-        velocity.Z = direction.Z * speed;
+        velocity.X = motion.X;
+        velocity.Z = motion.Z;
         velocity.Y = IsOnFloor() ? 0f : velocity.Y - Gravity * dt;
         Velocity = velocity;
         MoveAndSlide();

@@ -8,12 +8,17 @@ namespace CidadeSandbox.World;
 /// </summary>
 public partial class CarProp : StaticBody3D
 {
+    /// <summary>Escala dos carros no jogo, para ficarem proporcionais às pessoas (ver HumanModel.Scale).</summary>
+    public const float Scale = 1.25f;
+
     public string ModelPath { get; init; }
 
     public override void _Ready()
     {
         var model = GD.Load<PackedScene>(ModelPath).Instantiate<Node3D>();
+        model.Scale = Vector3.One * Scale;
         AddChild(model);
+        CarGlass.Apply(model);
 
         var bounds = MeshBounds(model);
         AddChild(new CollisionShape3D

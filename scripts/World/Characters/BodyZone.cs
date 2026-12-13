@@ -24,4 +24,6 @@ public enum BodyZone
     Shin,
     Sock,          // parte de baixo da canela (meia)
     Foot,
+    Fingers,       // dedos (luva sem dedos deixa à mostra)
+    HairStyle,     // penteado (malha por cima da cabeça); Hair é o couro cabeludo embaixo dele
 }

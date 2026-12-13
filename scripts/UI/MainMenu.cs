@@ -27,8 +27,29 @@ public partial class MainMenu : Control
         InputSetup.Ensure();
         GameSettings.LoadAndApplyOnce();
 
+        // --background: testes automáticos sem atrapalhar quem está usando o PC (janela fora da tela,
+        // sem pegar o foco). Junto, passar "--position -20000,-20000" evita que ela pisque ao abrir.
+        if (DevArgs.Has("--background"))
+        {
+            var window = GetWindow();
+            window.Mode = Window.ModeEnum.Windowed;
+            window.Borderless = true;
+            window.Unfocusable = true;
+            // Mesmo tamanho das capturas de antes; "--bg-size=1920x1080" muda.
+            var size = (DevArgs.Value("--bg-size") ?? "1366x768").Split('x');
+            window.Size = new Vector2I(int.Parse(size[0]), int.Parse(size[1]));
+            window.Position = new Vector2I(-20000, -20000);
+        }
+
         BuildBackground();
         BuildMenu();
+
+        // --bake-sprites: gera as folhas de sprite dos personagens e fecha.
+        if (DevArgs.Has("--bake-sprites"))
+        {
+            AddChild(new World.Characters.SpriteBaker());
+            return;
+        }
 
         if (DevArgs.Has("--autoplay"))
         {

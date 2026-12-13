@@ -23,6 +23,9 @@ public partial class IsoCamera : Camera3D
     /// <summary>Sobra do encaixe, em pixels da renderização (x para a direita, y para cima).</summary>
     public Vector2 SubPixelOffset { get; private set; }
 
+    /// <summary>Posição da câmera antes do encaixe (a camada das pessoas encaixa na grade dela).</summary>
+    public Vector3 DesiredPosition { get; private set; }
+
     /// <summary>Densidade: pixels do jogo por metro do mundo (definida pelo Game).</summary>
     public float PixelsPerMeter { get; set; } = 13f;
 
@@ -64,6 +67,7 @@ public partial class IsoCamera : Camera3D
 
         var basis = GlobalTransform.Basis;
         var desired = _focus + basis.Z * Distance;
+        DesiredPosition = desired;
         if (!PixelSnap)
         {
             GlobalPosition = desired;

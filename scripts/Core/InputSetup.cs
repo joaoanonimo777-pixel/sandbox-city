@@ -17,6 +17,7 @@ public static class InputSetup
         Add("sprint", Key.Shift);
         Add("pause", Key.Escape);
         Add("toggle_fullscreen", Key.F11);
+        Add("outfit_editor", Key.Tab);
         // Teste de densidade de pixels
         Add("density_up", Key.Equal, Key.KpAdd);
         Add("density_down", Key.Minus, Key.KpSubtract);

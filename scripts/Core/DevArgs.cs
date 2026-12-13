@@ -40,9 +40,17 @@ public static class DevArgs
 
         beforeCapture?.Invoke();
 
-        var image = node.GetViewport().GetTexture().GetImage();
-        var err = image.SavePng(path);
-        GD.Print($"[DevArgs] print salvo em {path}: {err}");
+        // "--shot-frames=N": N quadros seguidos (path_0.png, path_1.png...), para ver tremidas.
+        var frames = int.TryParse(Value("--shot-frames"), out var n) ? n : 1;
+        for (var i = 0; i < frames; i++)
+        {
+            if (i > 0)
+                await node.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+            var image = node.GetViewport().GetTexture().GetImage();
+            var file = frames == 1 ? path : path.Replace(".png", $"_{i}.png");
+            var err = image.SavePng(file);
+            GD.Print($"[DevArgs] print salvo em {file}: {err}");
+        }
         tree.Quit();
     }
 }

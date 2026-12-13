@@ -1,5 +1,6 @@
 using System;
 using CidadeSandbox.Core;
+using CidadeSandbox.World.Characters;
 using Godot;
 
 namespace CidadeSandbox.World;
@@ -41,6 +42,9 @@ public partial class PixelRenderer : Node
     /// <summary>Altura total da renderização, contando a margem.</summary>
     public int RenderHeight => _viewport.Size.Y;
 
+    /// <summary>Viewport do mundo (para medir o tempo de desenho).</summary>
+    public Rid ViewportRid => _viewport.GetViewportRid();
+
     /// <summary>Canto do quadro da imagem, em pixels reais de tela (bordas pretas no modo pixel perfeito).</summary>
     public Vector2 FrameOrigin { get; private set; }
 
@@ -52,6 +56,14 @@ public partial class PixelRenderer : Node
     private TextureRect _display;
     private ShaderMaterial _sharpBilinear;
     private Vector2 _canvasPerScreenPixel = Vector2.One;
+
+    // Camada das pessoas (teste de densidade do personagem): outra renderização do mesmo mundo, só
+    // com os sprites, na densidade deles, ampliada por cima da imagem do cenário no mesmo lugar.
+    private SubViewport _people;
+    private Camera3D _peopleCamera;
+    private TextureRect _peopleDisplay;
+    private float _peopleRatio;      // densidade das pessoas / do cenário (0 = sem camada própria)
+    private float _worldPixelsPerMeter = 34f;
 
     private const string SharpBilinearShader = @"
 shader_type canvas_item;
@@ -116,6 +128,15 @@ void fragment() {
 
     public override void _Process(double delta)
     {
+        if (_peopleRatio > 0 && Camera != null)
+        {
+            // A camada das pessoas tem a resolução da tela e a mesma câmera (encaixada) do cenário.
+            // Cada pessoa encaixa a própria posição na grade de pixels do cenário: o desenho dela
+            // (pixels de 1,7 pixel de tela, por exemplo) fica sempre igual e anda junto com o chão.
+            // Ampliar uma camada de baixa resolução fazia o desenho tremer ao andar a câmera.
+            _peopleCamera.GlobalTransform = Camera.GlobalTransform;
+            _peopleCamera.Size = Camera.Size * BaseHeight / _viewport.Size.Y;
+        }
         PlaceDisplay(Camera?.SubPixelOffset ?? Vector2.Zero);
     }
 
@@ -127,6 +148,61 @@ void fragment() {
             return;
         BaseHeight = height;
         UpdateLayout();
+    }
+
+    /// <summary>
+    /// Densidade do personagem separada da do cenário: se for diferente, as pessoas vão para a
+    /// camada própria. Sem oclusão com o cenário por enquanto (as pessoas ficam sempre na frente).
+    /// </summary>
+    public void SetPeopleDensity(float peoplePixelsPerMeter, float worldPixelsPerMeter)
+    {
+        _worldPixelsPerMeter = worldPixelsPerMeter;
+        _peopleRatio = Mathf.Abs(peoplePixelsPerMeter - worldPixelsPerMeter) > 0.5f ? peoplePixelsPerMeter / worldPixelsPerMeter : 0;
+        if (_peopleRatio > 0 && _people == null)
+            CreatePeopleLayer();
+        if (_people != null)
+        {
+            _people.RenderTargetUpdateMode = _peopleRatio > 0 ? SubViewport.UpdateMode.Always : SubViewport.UpdateMode.Disabled;
+            _peopleDisplay.Visible = _peopleRatio > 0;
+        }
+        if (Camera != null)
+            Camera.CullMask = _peopleRatio > 0 ? Camera.CullMask & ~SpritePerson.VisualLayer : Camera.CullMask | SpritePerson.VisualLayer;
+        UpdateLayout();
+    }
+
+    private void CreatePeopleLayer()
+    {
+        _people = new SubViewport
+        {
+            Name = "PeopleViewport",
+            World3D = _viewport.FindWorld3D(),
+            TransparentBg = true,
+            Msaa3D = Viewport.Msaa.Disabled,
+            ScreenSpaceAA = Viewport.ScreenSpaceAAEnum.Disabled,
+            HandleInputLocally = false,
+            PhysicsObjectPicking = false,
+        };
+        AddChild(_people);
+        _peopleCamera = new Camera3D
+        {
+            Name = "PeopleCamera",
+            Projection = Camera3D.ProjectionType.Orthogonal,
+            Near = 1f,
+            Far = 120f,
+            CullMask = SpritePerson.VisualLayer,
+            Current = true,
+        };
+        _people.AddChild(_peopleCamera);
+        _peopleDisplay = new TextureRect
+        {
+            Name = "PeopleDisplay",
+            Texture = _people.GetTexture(),
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.Scale,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            TextureFilter = CanvasItem.TextureFilterEnum.Nearest,
+        };
+        _frame.AddChild(_peopleDisplay);
     }
 
     /// <summary>Recalcula resolução interna, fator de ampliação e posição do quadro.</summary>
@@ -153,6 +229,19 @@ void fragment() {
         _frame.Position = FrameOrigin * _canvasPerScreenPixel;
         _frame.Size = content.Round() * _canvasPerScreenPixel;
         _display.Size = (Vector2)_viewport.Size * Scale * _canvasPerScreenPixel;
+
+        SpritePerson.RenderPixelsPerMeter = 0;
+        SpritePerson.SnapScale = 1;
+        SpritePerson.SnapHalf = Vector2.Zero;
+        if (_peopleRatio > 0)
+        {
+            // A área do quadro (sem a margem), em pixels de tela.
+            _people.Size = new Vector2I(Mathf.RoundToInt(content.X), Mathf.RoundToInt(content.Y));
+            _peopleDisplay.Size = (Vector2)_people.Size * _canvasPerScreenPixel;
+            SpritePerson.RenderPixelsPerMeter = _worldPixelsPerMeter * _people.Size.Y / BaseHeight;
+            SpritePerson.SnapScale = (float)_people.Size.Y / BaseHeight;
+            SpritePerson.SnapHalf = (Vector2)_viewport.Size / 2;
+        }
         PlaceDisplay(Vector2.Zero);
     }
 
@@ -163,5 +252,10 @@ void fragment() {
         var local = (new Vector2(-Margin - subPixel.X, -Margin + subPixel.Y) * Scale).Round();
         DisplayOffset = FrameOrigin + local;
         _display.Position = local * _canvasPerScreenPixel;
+        if (_peopleRatio > 0)
+        {
+            // No mesmo lugar do conteúdo da imagem do cenário (sem a margem escondida).
+            _peopleDisplay.Position = (local + Vector2.One * Margin * Scale) * _canvasPerScreenPixel;
+        }
     }
 }

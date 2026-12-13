@@ -42,7 +42,8 @@ public partial class Game : Node
         // (o Godot solta as teclas se a janela perder o foco).
         if (_devWalk)
         {
-            Input.ActionPress("move_up");
+            foreach (var dir in (DevArgs.Value("--walk-dir") ?? "up").Split('+'))   // --walk-dir=down+left
+                Input.ActionPress("move_" + dir);
             if (DevArgs.Value("--walk") != "slow")
                 Input.ActionPress("sprint");
         }
@@ -51,13 +52,20 @@ public partial class Game : Node
     public override void _Ready()
     {
         InputSetup.Ensure();
+        // Antes de criar as pessoas: no modo sprite elas nem carregam o modelo 3D.
+        HumanModel.SpritesEnabled = !DevArgs.Has("--3d");
+        if (float.TryParse(DevArgs.Value("--people-ppm"), System.Globalization.CultureInfo.InvariantCulture, out var peoplePpm))
+            SpritePerson.Density = peoplePpm;   // teste: densidade só do personagem
+        HumanModel.Edge = DevArgs.Has("--full-edge") ? SpriteEdge.FullBlack
+            : DevArgs.Has("--shadow-edge") ? SpriteEdge.ShadowTone : SpriteEdge.ShadowBlack;
 
         _renderer = new PixelRenderer { Name = "PixelRenderer" };
         AddChild(_renderer);
         var world = _renderer.World;
 
         world.AddChild(new Ground { Name = "Ground" });
-        StreetBuilder.Build(world);
+        if (!DevArgs.Has("--accessory-sheet"))   // a folha de referência fica sobre o chão liso
+            StreetBuilder.Build(world);
         BuildLighting(world);
 
         // Carros de referência parados ao lado do jogador (para comparar escala e densidade de pixels).
@@ -72,16 +80,27 @@ public partial class Game : Node
             Position = new Vector3(-3.5f, 0, 1.5f), RotationDegrees = new Vector3(0, -150, 0),
         });
 
-        if (DevArgs.Has("--pose-test"))
+        if (DevArgs.Has("--accessory-sheet"))
+        {
+            foreach (var car in world.GetChildren())
+                if (car is CarProp)
+                    car.QueueFree();
+            SpawnAccessorySheet(world);
+        }
+        else if (DevArgs.Has("--pose-test"))
             SpawnPoseTest(world);
         else
             SpawnCharacters(world);
 
         var player = new Player { Name = "Player", Position = new Vector3(0, 0.1f, 0) };
+        if (DevArgs.Has("--accessory-sheet"))
+            player.Visible = false;
         world.AddChild(player);
 
         _camera = new IsoCamera { Name = "Camera", Target = player };
         world.AddChild(_camera);
+        if (!DevArgs.Has("--no-outline"))
+            _camera.AddChild(OutlinePass.Create(world.GetNode<DirectionalLight3D>("Sun").GlobalTransform.Basis.Z)); // contorno de 1 px
         player.CameraRef = _camera;
         _renderer.Camera = _camera;
         _camera.PixelSnap = !DevArgs.Has("--no-snap"); // teste: compara sem o encaixe
@@ -89,6 +108,22 @@ public partial class Game : Node
         AddChild(new OcclusionFader { Name = "OcclusionFader", Target = player, CameraRef = _camera });
 
         BuildHud();
+        var editor = new UI.OutfitEditor { Name = "OutfitEditor", Target = player.Visual };
+        GetNode("HUD").AddChild(editor);
+        if (DevArgs.Has("--open-editor"))
+            Callable.From(editor.Toggle).CallDeferred();   // teste: abre o painel do visual
+        // --style-test: jogador sem camisa com todos os acessórios e tatuagens (para avaliar em pixels);
+        // com --glasses, óculos no lugar do tapa-olho; --chain=short ou --chain=cross trocam a corrente.
+        if (DevArgs.Has("--style-test"))
+            player.Visual.Apply(player.Visual.Female, player.Visual.Outfit with
+            {
+                Top = TopType.None, Bottom = BottomType.ShortShorts,
+                Accessories = StyleTestAccessories(), Tattoos = StyleTestTattoos(),
+            });
+        if (DevArgs.Has("--accessory-sheet") || DevArgs.Has("--only-people") || DevArgs.Has("--hide-sprites"))
+            ((CanvasLayer)GetNode("HUD")).Visible = false;
+        if (DevArgs.Has("--outfit-editor"))
+            editor.Toggle();
 
         // Testes: "--person=40" (densidade) e "--view=N" (degraus de enquadramento; negativo aproxima).
         if (int.TryParse(DevArgs.Value("--person"), out var personPx))
@@ -97,7 +132,7 @@ public partial class Game : Node
             _viewIndex = Mathf.Clamp(_viewIndex + viewSteps, 0, ViewHeights.Length - 1);
         ApplyDensity();
 
-        _devWalk = DevArgs.Has("--walk");
+        _devWalk = DevArgs.Has("--walk") || DevArgs.Value("--walk") != null;
         _player = player;
         if (DevArgs.Has("--trace"))
         {
@@ -106,8 +141,47 @@ public partial class Game : Node
                      $"max_fps: {Engine.MaxFps} · vsync: {DisplayServer.WindowGetVsyncMode()} · física: {Engine.PhysicsTicksPerSecond} Hz");
         }
         var shotDelay = double.TryParse(DevArgs.Value("--shot-delay"), System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : 2.5;
+        if (DevArgs.Has("--perf"))
+            MeasurePerformance();
+        if (DevArgs.Has("--only-people"))
+            OnlyPeople(world);
         DevArgs.CaptureIfRequested(this, "--shot-game", shotDelay,
             () => GD.Print($"[DevArgs] posição do jogador: {player.GlobalPosition} · FPS: {Engine.GetFramesPerSecond()}"));
+    }
+
+    /// <summary>Teste de densidade: esconde tudo menos as pessoas, sobre um fundo magenta (para recortar).</summary>
+    private static void OnlyPeople(Node3D world)
+    {
+        foreach (var node in world.GetChildren())
+            if (node is Node3D n and not (Npc or Player or DirectionalLight3D))
+                n.Visible = false;
+        world.GetNode<WorldEnvironment>("Environment").Environment.BackgroundColor = new Color(1, 0, 1);
+    }
+
+    /// <summary>
+    /// Teste "--perf": espera 4 s, mede 300 quadros (tempo de script, física e de desenho na CPU e
+    /// na GPU, chamadas de desenho) e imprime as médias. O limite de 60 FPS continua ligado.
+    /// </summary>
+    private async void MeasurePerformance()
+    {
+        RenderingServer.ViewportSetMeasureRenderTime(_renderer.ViewportRid, true);
+        await ToSignal(GetTree().CreateTimer(4.0), SceneTreeTimer.SignalName.Timeout);
+        double process = 0, physics = 0, cpu = 0, gpu = 0, calls = 0, objects = 0;
+        const int frames = 300;
+        for (var i = 0; i < frames; i++)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            process += Performance.GetMonitor(Performance.Monitor.TimeProcess) * 1000;
+            physics += Performance.GetMonitor(Performance.Monitor.TimePhysicsProcess) * 1000;
+            cpu += RenderingServer.ViewportGetMeasuredRenderTimeCpu(_renderer.ViewportRid);
+            gpu += RenderingServer.ViewportGetMeasuredRenderTimeGpu(_renderer.ViewportRid);
+            calls += Performance.GetMonitor(Performance.Monitor.RenderTotalDrawCallsInFrame);
+            objects += Performance.GetMonitor(Performance.Monitor.RenderTotalObjectsInFrame);
+        }
+        GD.Print($"[Perf] {(HumanModel.SpritesEnabled ? "sprite" : "3D")}: script {process / frames:F2} ms · física {physics / frames:F2} ms · " +
+                 $"desenho CPU {cpu / frames:F2} ms · GPU {gpu / frames:F2} ms · {calls / frames:F0} chamadas · {objects / frames:F0} objetos · " +
+                 $"memória {OS.GetStaticMemoryUsage() / 1048576.0:F0} MB · FPS {Engine.GetFramesPerSecond():F0}");
+        GetTree().Quit();
     }
 
     public override void _UnhandledInput(InputEvent e)
@@ -142,20 +216,20 @@ public partial class Game : Node
     // A resolução base sai das duas: base = pixels por metro × metros visíveis.
 
     /// <summary>Altura de uma pessoa de 1,80 m na tela, em pixels do jogo.</summary>
-    private static readonly int[] PersonHeights = { 16, 20, 28, 40, 50, 60 };
+    private static readonly int[] PersonHeights = { 16, 20, 28, 40, 47, 50, 60 };
 
     /// <summary>
     /// Metros do mundo que cabem na altura da tela.
-    /// 18,6 m com pessoa de 40 px dá base 540p (1080 / 2): exata em 1080p (2x) e 4K (4x).
+    /// 15,85 m com 47 px (34 px/m) dá base 540p (1080 / 2): exata em 1080p (2x) e 4K (4x).
     /// </summary>
-    private static readonly float[] ViewHeights = { 10f, 14f, 18.6f, 24f, 30f };
+    private static readonly float[] ViewHeights = { 10f, 14f, 15.85f, 18.6f, 24f, 30f };
 
     /// <summary>Em pé, 1,80 m aparece encurtado pela inclinação da câmera (40°).</summary>
     private static readonly float PersonScreenMeters = 1.8f * Mathf.Cos(Mathf.DegToRad(40));
 
-    // Padrão escolhido: pessoa de 40 px (~29 px/m), base 540p.
-    private int _densityIndex = 3;   // 40 px
-    private int _viewIndex = 2;      // 18,6 m
+    // Padrão escolhido: 34 px/m (pessoa de 1,80 m com 47 px), base 540p.
+    private int _densityIndex = 4;   // 47 px
+    private int _viewIndex = 2;      // 15,85 m
 
     private void ChangeDensity(int step)
     {
@@ -171,10 +245,13 @@ public partial class Game : Node
 
     private void ApplyDensity()
     {
-        var pixelsPerMeter = PersonHeights[_densityIndex] / PersonScreenMeters;
+        // "--ppm=N": densidade exata (teste de densidade dos sprites).
+        var pixelsPerMeter = float.TryParse(DevArgs.Value("--ppm"), System.Globalization.CultureInfo.InvariantCulture, out var ppm)
+            ? ppm : PersonHeights[_densityIndex] / PersonScreenMeters;
         _renderer.SetBaseHeight(Mathf.RoundToInt(pixelsPerMeter * ViewHeights[_viewIndex]));
         // Se a base foi limitada pela altura da tela, mantém a densidade e mostra menos área.
         _camera.PixelsPerMeter = pixelsPerMeter;
+        _renderer.SetPeopleDensity(SpritePerson.Density, pixelsPerMeter);
     }
 
     /// <summary>
@@ -207,11 +284,14 @@ public partial class Game : Node
         });
 
         // Pedestres nas calçadas (faixa de 6 a 10 m do centro das ruas): a maioria vai e volta
-        // andando por um trecho da calçada, alguns correm e alguns ficam parados.
+        // andando por um trecho da calçada e alguns ficam parados.
         // --seed=N repete o mesmo sorteio (para comparar prints).
         var rng = int.TryParse(DevArgs.Value("--seed"), out var seed) ? new System.Random(seed) : new System.Random();
         float Range(float min, float max) => min + (float)rng.NextDouble() * (max - min);
-        for (var i = 0; i < 18; i++)
+        // "--crowd=N": N pedestres (teste de desempenho); mede quanto tempo leva para criar todos.
+        var count = int.TryParse(DevArgs.Value("--crowd"), out var crowd) ? crowd : 18;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        for (var i = 0; i < count; i++)
         {
             var sx = rng.Next(2) == 0 ? -1f : 1f;
             var sz = rng.Next(2) == 0 ? -1f : 1f;
@@ -223,7 +303,7 @@ public partial class Game : Node
                 ? new Vector3(sx * along, StreetBuilder.SidewalkHeight, sz * across)
                 : new Vector3(sx * across, StreetBuilder.SidewalkHeight, sz * along);
 
-            var kind = rng.NextDouble();   // < 0,15 parado · < 0,3 correndo · resto andando
+            var kind = rng.NextDouble();   // < 0,15 parado · resto andando (ninguém corre por enquanto)
             var female = rng.Next(2) == 0;
             world.AddChild(new Npc
             {
@@ -231,10 +311,66 @@ public partial class Game : Node
                 Position = At(Range(from, to)), RotationDegrees = new Vector3(0, rng.Next(360), 0),
                 RouteStart = kind < 0.15 ? null : At(from),
                 RouteEnd = kind < 0.15 ? null : At(to),
-                WalkSpeed = kind < 0.3 ? Range(3.8f, 5f) : Range(1.1f, 1.7f),
+                WalkSpeed = Range(1.1f, 1.7f),
             });
         }
+        if (DevArgs.Has("--perf"))
+            GD.Print($"[Perf] criar {count} pedestres: {clock.Elapsed.TotalMilliseconds:F0} ms");
     }
+    /// <summary>
+    /// Folha de referência ("--accessory-sheet"): uma linha por acessório (a primeira sem nenhum) e
+    /// uma coluna por direção, parados no quadro 0 da respiração; homem à esquerda, mulher à
+    /// direita. Com "--view=4" a tela fica em 1:1 e a captura sai pixel a pixel como no jogo.
+    /// </summary>
+    private static void SpawnAccessorySheet(Node3D world)
+    {
+        var right = new Vector3(1, 0, -1).Normalized();   // direita da tela, no chão
+        var away = new Vector3(-1, 0, -1).Normalized();   // para cima na tela, no chão
+        var rows = new Accessory[Characters.Accessories.All.Length + 1];
+        Characters.Accessories.All.CopyTo(rows, 1);
+        // "--tattoo-sheet": em vez de acessórios, a linha N tem o N-ésimo desenho de cada região.
+        var tattooSheet = DevArgs.Has("--tattoo-sheet");
+        if (tattooSheet)
+            rows = new Accessory[4];
+        // "--beard-sheet": uma linha por estilo de barba (a primeira sem).
+        var beardSheet = DevArgs.Has("--beard-sheet");
+        if (beardSheet)
+            rows = new Accessory[Tattoos.Beards.Length + 1];
+        // "--hair-sheet": uma linha por penteado (a primeira raspada).
+        var hairSheet = DevArgs.Has("--hair-sheet");
+        if (hairSheet)
+            rows = new Accessory[(int)HairStyle.SidePart + 1];
+        // "--female-hair": as linhas mostram os penteados femininos.
+        var hairOffset = DevArgs.Has("--female-hair") ? (int)HairStyle.SidePart : 0;
+        foreach (var female in new[] { false, true })
+            for (var r = 0; r < rows.Length; r++)
+                for (var c = 0; c < SpriteBaker.Directions; c++)
+                {
+                    var n = SpriteBaker.Directions;
+                    var column = c + (female ? n + 1 : 0) - (n + 0.5f);
+                    world.AddChild(new HumanModel
+                    {
+                        StartFemale = female,
+                        StartOutfit = new Outfit
+                        {
+                            Skin = new Color("#e3b48f"), Hair = new Color(hairSheet ? "#7a5432" : "#2e2018"),
+                            Top = female ? TopType.TankTop : TopType.None, TopColor = new Color("#f2f2ee"),
+                            Bottom = tattooSheet ? BottomType.ShortShorts : BottomType.Pants, BottomColor = new Color("#2b3f63"), ShoeColor = new Color("#f2f2ee"),
+                            // O cigarro vem com a corrente, para ver um passando por cima do outro.
+                            Accessories = rows[r] == Accessory.Cigarette ? rows[r] | Accessory.Chain : rows[r],
+                            // "--gloves": cada linha com uma luva (nenhuma, longa, motoqueiro, sem dedos).
+                            Gloves = DevArgs.Has("--gloves") ? (GloveType)(r % 4) : GloveType.None,
+                            GloveColor = new Color("#5a3a28"),
+                            Tattoos = tattooSheet ? TattoosRow(r) : new Tattoo[Tattoos.RegionCount],
+                            Beard = beardSheet && r > 0 ? Tattoos.Beards[r - 1].Id : FacialHair.None,
+                            HairStyle = hairSheet && r > 0 ? (HairStyle)(r + hairOffset) : HairStyle.None,
+                        },
+                        Position = right * column * 1.4f + away * (4.1f - r) * 3.3f,
+                        RotationDegrees = new Vector3(0, 45 + c * SpriteBaker.DirectionStep, 0),
+                    });
+                }
+    }
+
     /// <summary>
     /// Teste ("--pose-test"): três bonecos de perfil para a câmera, animando no lugar
     /// (parado, andando e correndo), para conferir as poses.
@@ -250,7 +386,7 @@ public partial class Game : Node
             var model = new HumanModel
             {
                 Name = $"Pose_{i}", Speed = speeds[i],
-                Outfit = new Outfit
+                StartOutfit = new Outfit
                 {
                     Skin = new Color("#e3b48f"), Hair = new Color("#2e2018"), Top = TopType.TShirt,
                     TopColor = new Color("#ef476f"), Bottom = BottomType.Pants, BottomColor = new Color("#2b3f63"),
@@ -262,6 +398,9 @@ public partial class Game : Node
             world.AddChild(model);
         }
     }
+
+    /// <summary>Direção do sol (também usada para gerar a luz dos sprites dos personagens).</summary>
+    public static readonly Vector3 SunRotationDegrees = new(-50, 75, 0);
 
     private static void BuildLighting(Node3D world)    {
         // Sol de fim de tarde, vindo de um ângulo que ilumina as faces viradas para a câmera de forma diferente.
@@ -278,7 +417,8 @@ public partial class Game : Node
             DirectionalShadowMaxDistance = 70f,
             ShadowBias = 0.03f,
             ShadowNormalBias = 0.3f,
-            RotationDegrees = new Vector3(-50, 75, 0),
+            RotationDegrees = SunRotationDegrees,
+            Layers = 1 | SpritePerson.VisualLayer,   // ilumina também a camada própria das pessoas
         };
         world.AddChild(sun);
         // Sombra dura (sem desfoque): combina com o pixel art e não apaga membros finos.
@@ -302,7 +442,7 @@ public partial class Game : Node
 
         var help = new Label
         {
-            Text = "WASD / setas: mover   ·   Shift: correr   ·   Roda do mouse: zoom   ·   − / +: densidade de pixels   ·   F11: tela cheia   ·   Esc: menu",
+            Text = "WASD / setas: mover   ·   Shift: toque = trote, segurar = correr   ·   Roda do mouse: zoom   ·   − / +: densidade de pixels   ·   Tab: visual   ·   F11: tela cheia   ·   Esc: menu",
         };
         StyleHudLabel(help);
         help.SetAnchorsPreset(Control.LayoutPreset.BottomLeft);
@@ -326,9 +466,38 @@ public partial class Game : Node
         row.AddChild(_densityValue);
         row.AddChild(HudButton("+", () => ChangeDensity(1)));
 
+        // Personagem travado em 34 px/m por enquanto (teste de outras densidades: "--people-ppm=40").
+
         _densityLabel = new Label();
         StyleHudLabel(_densityLabel);
         panel.AddChild(_densityLabel);
+
+        // Teste dos sprites pré-renderizados: liga em todas as pessoas (jogador e pedestres) e
+        // escolhe a borda (preta na figura toda ou 4º tom só no lado da sombra).
+        // Padrão: sprites com borda preta só na sombra. Testes: "--3d", "--full-edge", "--shadow-edge".
+        var toggles = new HBoxContainer();
+        toggles.AddThemeConstantOverride("separation", 12);
+        panel.AddChild(toggles);
+        string SpriteText() => HumanModel.SpritesEnabled ? "Pessoas: sprite" : "Pessoas: 3D";
+        string EdgeText() => HumanModel.Edge switch
+        {
+            SpriteEdge.ShadowTone => "Borda: tom escuro na sombra",
+            SpriteEdge.ShadowBlack => "Borda: preta na sombra",
+            _ => "Borda: preta inteira",
+        };
+        Button spriteButton = null, edgeButton = null;
+        spriteButton = HudToggle(SpriteText(), () =>
+        {
+            HumanModel.SpritesEnabled = !HumanModel.SpritesEnabled;
+            spriteButton.Text = SpriteText();
+        });
+        edgeButton = HudToggle(EdgeText(), () =>
+        {
+            HumanModel.Edge = (SpriteEdge)(((int)HumanModel.Edge + 1) % 3);
+            edgeButton.Text = EdgeText();
+        });
+        toggles.AddChild(spriteButton);
+        toggles.AddChild(edgeButton);
     }
 
     private static Button HudButton(string text, System.Action onPressed)
@@ -341,6 +510,14 @@ public partial class Game : Node
         };
         button.AddThemeFontSizeOverride("font_size", 32);
         button.Pressed += onPressed;
+        return button;
+    }
+
+    private static Button HudToggle(string text, System.Action onPressed)
+    {
+        var button = HudButton(text, onPressed);
+        button.CustomMinimumSize = new Vector2(0, 44);
+        button.AddThemeFontSizeOverride("font_size", 22);
         return button;
     }
 
@@ -360,10 +537,48 @@ public partial class Game : Node
         var ppm = _camera.PixelsPerMeter;
         var mode = GameSettings.PixelPerfect ? "pixel perfeito" : "preencher";
         var limited = _renderer.BaseHeight >= _renderer.MaxBaseHeight ? " (limitada pela altura da tela)" : "";
-        _densityValue.Text = $"Pessoa ≈ {PersonHeights[_densityIndex]} px";
+        _densityValue.Text = $"Cenário {ppm:0} px/m";
         _densityLabel.Text =
-            $"{ppm:0} px por metro · carro de 4,5 m ≈ {4.5f * ppm:0} px de comprimento\n" +
+            $"Pessoa de 1,80 m ≈ {Mathf.RoundToInt(PersonScreenMeters * SpritePerson.Density * HumanModel.Scale)} px · carro de 4,5 m ≈ {4.5f * ppm:0} px de comprimento\n" +
             $"Base {_renderer.BaseHeight}p{limited} · ampliação {_renderer.Scale:0.##}x ({mode})\n" +
             $"Área visível ≈ {_renderer.BaseHeight / ppm:0} m de altura";
+    }
+
+    /// <summary>
+    /// Tatuagens do --style-test: um desenho por região; "--tattoos=N" escolhe a N-ésima opção de
+    /// cada região (a que existir), para ver todas em poucas rodadas.
+    /// </summary>
+    private static Tattoo[] StyleTestTattoos()
+    {
+        var pick = int.TryParse(DevArgs.Value("--tattoos"), out var n) ? n : 0;
+        var result = new Tattoo[Tattoos.RegionCount];
+        for (var r = 0; r < result.Length; r++)
+        {
+            var designs = Tattoos.Of((TattooRegion)r);
+            result[r] = designs[System.Math.Min(pick, designs.Length - 1)].Id;
+        }
+        return result;
+    }
+
+    private static Tattoo[] TattoosRow(int pick)
+    {
+        var result = new Tattoo[Tattoos.RegionCount];
+        for (var r = 0; r < result.Length; r++)
+        {
+            var designs = Tattoos.Of((TattooRegion)r);
+            result[r] = pick < designs.Length ? designs[pick].Id : Tattoo.None;
+        }
+        return result;
+    }
+
+    private static Accessory StyleTestAccessories()
+    {
+        var items = (Accessory)127 & ~(DevArgs.Has("--glasses") ? Accessory.EyePatch : Accessory.Sunglasses);
+        return DevArgs.Value("--chain") switch
+        {
+            "short" => items & ~Accessory.Chain | Accessory.Choker,
+            "cross" => items & ~Accessory.Chain | Accessory.CrossChain,
+            _ => items,
+        };
     }
 }
