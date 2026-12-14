@@ -245,6 +245,13 @@ void fragment() {
         PlaceDisplay(Vector2.Zero);
     }
 
+    /// <summary>Ponto do mundo 3D na tela, em coordenadas da interface (HUD).</summary>
+    public Vector2 ToCanvas(Vector3 point)
+    {
+        var rect = _display.GetGlobalRect();
+        return rect.Position + Camera.UnprojectPosition(point) / (Vector2)_viewport.Size * rect.Size;
+    }
+
     /// <param name="subPixel">Sobra da câmera em pixels do jogo (x para a direita, y para cima).</param>
     private void PlaceDisplay(Vector2 subPixel)
     {

@@ -35,6 +35,8 @@ uniform vec3 zone_colors[{ZoneCount}];
 uniform float zone_skin[{ZoneCount}];          // 1 = pele à mostra (recebe tatuagem)
 {Tattoos.ShaderCode}
 {Scalp.ShaderCode}
+{Garments.ShaderCode}
+uniform float hair_cut = 99.0;   // com chapéu: o penteado acima disto some (Garments.HatHairCut)
 varying vec3 rest;      // posição de repouso (eixos do Blender: x direita, y frente, z cima)
 varying vec3 mnormal;   // normal no espaço do modelo (x direita, y cima, z para trás)
 
@@ -45,7 +47,11 @@ void vertex() {{
 
 void fragment() {{
     int zone = clamp(int(round(COLOR.r * 32.0)), 0, {ZoneCount - 1});
+    if (zone == {(int)BodyZone.HairStyle} && rest.z > hair_cut)
+        discard;
     vec3 color = zone_colors[zone];
+    vec4 gi = garment_ink(rest, zone, zone_skin[zone] > 0.5);
+    color = mix(color, gi.rgb, gi.a);
     vec4 sc = scalp_ink(rest, zone);
     color = mix(color, sc.rgb, sc.a);
     vec3 n = normalize(mnormal);
@@ -91,6 +97,7 @@ void fragment() {{
         material.SetShaderParameter("zone_skin", skinMask);
         Tattoos.Apply(material, outfit, female);
         Scalp.Apply(material, outfit);
+        Garments.Apply(material, outfit);
         return material;
     }
 

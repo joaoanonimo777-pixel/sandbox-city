@@ -8,6 +8,7 @@ namespace CidadeSandbox.World.Characters;
 /// <summary>
 /// Gera as folhas de sprite dos personagens a partir do manequim 3D (teste de personagens 2D).
 /// Rodar: godot --path . -- --bake-sprites   (grava assets/characters/sprites/*.png e fecha).
+/// Só as correntes (desenhadas pixel a pixel, veja ChainArt): -- --bake-sprites --chains-only.
 ///
 /// Cada folha tem 8 linhas (direções, de 45 em 45 graus, com a câmera do jogo) e 12 colunas
 /// (4 quadros de respiração parado + 8 do ciclo de andar). Cada quadro é renderizado 8x maior e
@@ -21,11 +22,11 @@ namespace CidadeSandbox.World.Characters;
 ///
 /// Folha de extras (*_extras.png): as mesmas células, em <see cref="ExtraLayers"/> camadas
 /// empilhadas na vertical (cada uma com as 8 direções):
-/// - camadas 0..8, um acessório cada (ordem de <see cref="Accessories.All"/>), renderizado com o
+/// - camadas 0..10, um acessório cada (ordem de <see cref="Accessories.All"/>), renderizado com o
 ///   corpo na frente dele (o que fica atrás do corpo some): R = 255, G = faixa de luz, B = peça
 ///   (0 cor do acessório, 80 mostrador prateado, 160 brasa, 240 lente dos óculos);
-/// - camada 9: posição de repouso do corpo em cada pixel (eixos do Blender; R, G, B = x, y, z em
-///   <see cref="SurfaceMin"/> + valor × <see cref="SurfaceRange"/>); camada 10: a normal (×0,5 + 0,5).
+/// - camada 11: posição de repouso do corpo em cada pixel (eixos do Blender; R, G, B = x, y, z em
+///   <see cref="SurfaceMin"/> + valor × <see cref="SurfaceRange"/>); camada 12: a normal (×0,5 + 0,5).
 ///   O jogo projeta as tatuagens com isso (<see cref="Tattoos"/>), igual ao 3D.
 /// </summary>
 public partial class SpriteBaker : Node
@@ -50,9 +51,9 @@ public partial class SpriteBaker : Node
     public const float WalkSpeed = 1.4f;
     public const float CycleMeters = 1.3f;  // um ciclo (dois passos) andando, igual ao HumanAnimator
 
-    public const int AccessoryLayers = 9;
-    public const int SurfaceLayer = AccessoryLayers;  // posição; a seguinte é a normal
-    public const int ExtraLayers = AccessoryLayers + 2;
+    public static readonly int AccessoryLayers = Accessories.All.Length;
+    public static readonly int SurfaceLayer = AccessoryLayers;  // posição; a seguinte é a normal
+    public static readonly int ExtraLayers = AccessoryLayers + 2;
     public static readonly Vector3 SurfaceMin = new(-0.8f, -0.4f, 0f), SurfaceRange = new(1.6f, 0.8f, 2f);
 
     private const int Super = 8;            // renderiza 8x maior e reduz
@@ -136,7 +137,14 @@ void fragment() {{
 }}
 ";
 
-    private enum Layer { Body, Accessory, Surface, Hair }
+    // Penteado embaixo do chapéu: corta acima de Garments.HatHairCut e mostra também o lado de dentro
+    // (pelo corte se vê o cabelo do outro lado, não um buraco).
+    private static readonly string HatHairShaderCode = SurfaceShaderCode
+        .Replace("cull_back", "cull_disabled")
+        .Replace("void fragment() {", "void fragment() {\n    if (rest.z > " + Garments.HatHairCut.ToString(System.Globalization.CultureInfo.InvariantCulture) + ") discard;")
+        .Replace("vec3 n = normalize(mnormal);", "vec3 n = normalize(mnormal) * (FRONT_FACING ? 1.0 : -1.0);");
+
+    private enum Layer { Body, Accessory, Surface, Hair, Shell, HatHair }
 
     /// <summary>Penteados na folha de cabelo (HairStyle sem o None).</summary>
     public static readonly int HairStyles = Enum.GetValues<HairStyle>().Length - 1;
@@ -158,6 +166,19 @@ void fragment() {{
     /// cabelo no pixel (×0,5 + 0,5, eixos do Blender, para a luz em faixas), A = 255 onde há cabelo.
     /// </summary>
     public static string HairPath(bool female, float ppm) => $"{Folder(ppm)}/{(female ? "female" : "male")}_hair.png";
+
+    /// <summary>Os mesmos penteados, cortados embaixo do chapéu (Garments.HatHairCut).</summary>
+    public static string HatHairPath(bool female, float ppm) => $"{Folder(ppm)}/{(female ? "female" : "male")}_hair_hat.png";
+
+    /// <summary>
+    /// Roupas com volume (*_shells.png): uma camada por malha de Garments.Shells, as mesmas células,
+    /// do corpo junto com a malha da roupa, como a folha do corpo (zona, faixa de luz, dobra). O
+    /// jogo usa o pixel dela onde a folha do corpo não tem nada: a roupa fica mais larga que o corpo
+    /// e a saia une as pernas; dentro do corpo, a roupa continua pintada pelas zonas.
+    /// </summary>
+    public static string ShellsPath(bool female, float ppm) => $"{Folder(ppm)}/{(female ? "female" : "male")}_shells.png";
+
+    public static readonly int ShellLayers = Garments.Shells.Length;
 
     private static string Folder(float ppm) =>
         Dir != null && Mathf.IsEqualApprox(ppm, PixelsPerMeter) ? Dir
@@ -195,6 +216,32 @@ void fragment() {{
 
     private async Task BakeAll()
     {
+        // --chains-only: refaz só as camadas das correntes dentro da folha de extras que já existe.
+        // --only=Hat,Cap: refaz só essas camadas de acessório ("Shells": a folha das roupas com
+        // volume; "HatHair": a dos penteados embaixo do chapéu).
+        var only = Core.DevArgs.Value("--only")?.Split(',');
+        if (Core.DevArgs.Has("--chains-only") || only != null)
+        {
+            foreach (var female in new[] { false, true })
+            {
+                if (only != null && only.Contains("Shells"))
+                    Save(await BakeStack(female, Layer.Shell, ShellLayers), ShellsPath(female, PixelsPerMeter));
+                if (only != null && only.Contains("HatHair"))
+                    Save(await BakeStack(female, Layer.HatHair, HairStyles), HatHairPath(female, PixelsPerMeter));
+                var path = ProjectSettings.GlobalizePath(ExtrasPath(female, PixelsPerMeter));
+                var extras = Image.LoadFromFile(path);
+                for (var layer = 0; layer < AccessoryLayers; layer++)
+                {
+                    if (only != null ? !only.Contains(Accessories.All[layer].ToString()) : !ChainArt.IsChain(Accessories.All[layer]))
+                        continue;
+                    var image = await BakeSheet(female, Layer.Accessory, layer);
+                    extras.BlitRect(image, new Rect2I(Vector2I.Zero, image.GetSize()), new Vector2I(0, layer * CellHeight * Directions));
+                }
+                Save(extras, ExtrasPath(female, PixelsPerMeter));
+            }
+            return;
+        }
+
         foreach (var female in new[] { false, true })
         {
             Save(await BakeSheet(female, Layer.Body, 0), SheetPath(female, PixelsPerMeter));
@@ -219,7 +266,22 @@ void fragment() {{
                 GD.Print($"[SpriteBaker] penteado {style + 1}/{HairStyles}");
             }
             Save(hair, HairPath(female, PixelsPerMeter));
+            Save(await BakeStack(female, Layer.HatHair, HairStyles), HatHairPath(female, PixelsPerMeter));
+            Save(await BakeStack(female, Layer.Shell, ShellLayers), ShellsPath(female, PixelsPerMeter));
         }
+    }
+
+    /// <summary>Várias folhas do mesmo tipo empilhadas na vertical (cada uma com as direções).</summary>
+    private async Task<Image> BakeStack(bool female, Layer kind, int count)
+    {
+        var stack = Image.CreateEmpty(CellWidth * Columns, CellHeight * Directions * count, false, Image.Format.Rgba8);
+        for (var i = 0; i < count; i++)
+        {
+            var image = await BakeSheet(female, kind, i);
+            stack.BlitRect(image, new Rect2I(Vector2I.Zero, image.GetSize()), new Vector2I(0, i * CellHeight * Directions));
+            GD.Print($"[SpriteBaker] {kind} {i + 1}/{count}");
+        }
+        return stack;
     }
 
     private static void Save(Image image, string resPath)
@@ -270,7 +332,7 @@ void fragment() {{
             {
                 Accessories = kind == Layer.Accessory ? Accessories.All[index] : Accessory.None,
                 AccessoryColors = Accessories.DefaultColors(),
-                HairStyle = kind == Layer.Hair ? (HairStyle)(index + 1) : HairStyle.None,
+                HairStyle = kind is Layer.Hair or Layer.HatHair ? (HairStyle)(index + 1) : HairStyle.None,
             },
             AutoAnimate = false,
             NeverSprite = true,
@@ -293,7 +355,7 @@ void fragment() {{
             model.RotationDegrees = new Vector3(0, d * DirectionStep, 0);
             for (var f = 0; f < IdleFrames; f++)
             {
-                sheet.BlitRect(await Capture(viewport, kind, index), new Rect2I(0, 0, CellWidth, CellHeight),
+                sheet.BlitRect(await Capture(viewport, kind, index, camera, model, d, female), new Rect2I(0, 0, CellWidth, CellHeight),
                     new Vector2I(f * CellWidth, d * CellHeight));
                 model.BreathLift = breath[(f + 1) % IdleFrames];
                 model.Animate(1f / 60f);
@@ -312,7 +374,7 @@ void fragment() {{
             model.RotationDegrees = new Vector3(0, d * DirectionStep, 0);
             for (var f = 0; f < WalkFrames; f++)
             {
-                sheet.BlitRect(await Capture(viewport, kind, index), new Rect2I(0, 0, CellWidth, CellHeight),
+                sheet.BlitRect(await Capture(viewport, kind, index, camera, model, d, female), new Rect2I(0, 0, CellWidth, CellHeight),
                     new Vector2I((WalkColumn + f) * CellWidth, d * CellHeight));
                 model.Animate(step);
             }
@@ -334,24 +396,34 @@ void fragment() {{
 
         var body = kind switch
         {
-            Layer.Body => Make(BodyShaderCode),
-            Layer.Accessory or Layer.Hair => Make(OccluderShaderCode),
+            Layer.Body or Layer.Shell => Make(BodyShaderCode),
+            Layer.Accessory or Layer.Hair or Layer.HatHair => Make(OccluderShaderCode),
             _ => Make(SurfaceShaderCode),
         };
         if (kind == Layer.Surface)
             body.SetShaderParameter("what", index);
         ShaderMaterial hair = null;
-        if (kind == Layer.Hair)
+        if (kind is Layer.Hair or Layer.HatHair)
         {
-            hair = Make(SurfaceShaderCode);
+            hair = Make(kind == Layer.Hair ? SurfaceShaderCode : HatHairShaderCode);
             hair.SetShaderParameter("what", 1);   // a normal
         }
 
         // Peças de acessório têm o material "Solid" (com 'albedo'); o resto é o corpo.
         var accessoryByPart = new Dictionary<int, ShaderMaterial>();
+        // Saia e vestidos ficam por cima das pernas: o corpo só tapa (a camada tem só a saia visível).
+        var garment = kind == Layer.Shell && CoversBody(index) ? Make(BodyShaderCode) : body;
+        if (kind == Layer.Shell && CoversBody(index))
+            body = Make(OccluderShaderCode);
         foreach (var node in model.FindChildren("*", nameof(MeshInstance3D), owned: false))
         {
             var mesh = (MeshInstance3D)node;
+            if (HumanModel.IsGarmentMesh(mesh))
+            {
+                mesh.Visible = kind == Layer.Shell && mesh.Name.ToString().EndsWith("_Garment_" + Garments.Shells[index]);
+                mesh.MaterialOverride = garment;
+                continue;
+            }
             if (HumanModel.IsHairMesh(mesh))
             {
                 mesh.MaterialOverride = hair ?? body;
@@ -375,17 +447,85 @@ void fragment() {{
         }
     }
 
-    private async Task<Image> Capture(SubViewport viewport, Layer kind, int index)
+    /// <summary>Onde o bico do desenho de frente cai em relação à frente do cordão projetada (pixels).</summary>
+    private static readonly Vector2I FrontTipOffset = new(0, 0);
+
+    /// <summary>
+    /// Corrente da célula: os pontos da volta do cordão (marcadores presos ao peito) projetados na
+    /// tela. Aparece o ponto onde a malha do cordão aparece na imagem grande (o corpo esconde o resto).
+    /// </summary>
+    private Image ChainCell(Image big, Camera3D camera, Node3D model, Accessory item, int direction, bool female)
+    {
+        var marks = model.FindChild("ChainMarks", true, false);
+        var points = new List<Vector2>();
+        var visible = new List<bool>();
+        var big_size = big.GetSize();
+        bool Covered(Vector2 p)
+        {
+            for (var dy = -3; dy <= 3; dy++)
+                for (var dx = -3; dx <= 3; dx++)
+                {
+                    int x = Mathf.RoundToInt(p.X) + dx, y = Mathf.RoundToInt(p.Y) + dy;
+                    if (x < 0 || y < 0 || x >= big_size.X || y >= big_size.Y)
+                        continue;
+                    var c = big.GetPixel(x, y);
+                    if (c.A > 0.5f && c.R > 0.5f)
+                        return true;
+                }
+            return false;
+        }
+        Vector2? tip = null, crossTop = null;
+        if (marks != null)
+        {
+            var count = marks.GetChildCount();
+            // Entre um marcador e o seguinte, mais pontos (a linha não pula pixels).
+            const int Steps = 6;
+            for (var i = 0; i < count; i++)
+            {
+                if (marks.GetChild(i) is not Node3D a || a.Name.ToString().StartsWith("Cross"))
+                    continue;
+                var b = marks.GetChild((i + 1) % count) as Node3D;
+                if (b == null || b.Name.ToString().StartsWith("Cross"))
+                    b = marks.GetChild(0) as Node3D;
+                for (var s = 0; s < Steps; s++)
+                {
+                    var screen = camera.UnprojectPosition(a.GlobalPosition.Lerp(b.GlobalPosition, s / (float)Steps));
+                    points.Add(screen / Super);
+                    visible.Add(Covered(screen));
+                }
+            }
+            tip = camera.UnprojectPosition(((Node3D)marks.GetChild(0)).GlobalPosition) / Super;
+            if (marks.FindChild("CrossTop", false, false) is Node3D cross && visible[0])
+                crossTop = camera.UnprojectPosition(cross.GlobalPosition) / Super;
+        }
+
+        var relative = Mathf.DegToRad(direction * DirectionStep - CameraYaw);
+        var front = Mathf.Cos(relative) > 0.99f;
+        var edgeOn = Mathf.Abs(Mathf.Sin(relative)) > 0.9f;
+        var pixels = ChainArt.Projected(points, visible, crossTop, edgeOn);
+        if (front && tip is { } t)
+            pixels = ChainArt.FrontView(item, new Vector2I(Mathf.FloorToInt(t.X), Mathf.FloorToInt(t.Y)) + FrontTipOffset);
+
+        var cell = Image.CreateEmpty(CellWidth, CellHeight, false, Image.Format.Rgba8);
+        ChainArt.Write(cell, pixels);
+        return cell;
+    }
+
+    private async Task<Image> Capture(SubViewport viewport, Layer kind, int index, Camera3D camera, Node3D model,
+        int direction, bool female)
     {
         // Dois frames: um para o esqueleto atualizar, outro para desenhar.
         for (var i = 0; i < 2; i++)
             await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
         var big = viewport.GetTexture().GetImage();
+        if (kind == Layer.Accessory && ChainArt.IsChain(Accessories.All[index]))
+            return ChainCell(big, camera, model, Accessories.All[index], direction, female);
         return kind switch
         {
             Layer.Body => DownsampleBody(big),
             Layer.Accessory => DownsampleAccessory(big, ThinAccessory(index)),
-            Layer.Hair => DownsampleHair(big),
+            Layer.Hair or Layer.HatHair => DownsampleHair(big),
+            Layer.Shell => DownsampleBody(big, CoversBody(index)),
             _ => DownsampleSurface(big),
         };
     }
@@ -395,7 +535,10 @@ void fragment() {{
     /// dobras: o pixel que tem do lado uma parte do corpo bem mais perto da câmera (o tronco
     /// atrás do braço, a coxa atrás da outra, o sovaco) fica marcado em B e o jogo escurece um tom.
     /// </summary>
-    private static Image DownsampleBody(Image big)
+    /// <summary>Malha de roupa que vai por cima do corpo (saia e vestidos), não só por fora dele.</summary>
+    public static bool CoversBody(int shell) => Garments.Shells[shell].StartsWith("Skirt");
+
+    private static Image DownsampleBody(Image big, bool occluded = false)
     {
         var (data, stride) = Bytes(big);
         // Valores esperados depois da conversão linear -> sRGB da tela.
@@ -423,8 +566,10 @@ void fragment() {{
                         var i = (y * Super + sy) * stride + (x * Super + sx) * 4;
                         if (data[i + 3] < 128)
                             continue;
-                        opaque++;
                         var zone = Nearest(zoneValues, data[i] / 255f);
+                        if (occluded && zone == 0)
+                            continue;   // o corpo que só tapa (preto)
+                        opaque++;
                         zoneCount[zone]++;
                         bandCount[zone, Band(data[i + 1])]++;
                         depthSum[zone] += DepthNear + SrgbToLinear(data[i + 2] / 255f) * DepthRange;

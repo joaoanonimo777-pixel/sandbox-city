@@ -154,10 +154,20 @@ public static class Tattoos
         (FacialHair.BoxedBeard, "Barba curta", "beard_boxed", Z(BodyZone.Head, BodyZone.Neck)),
         (FacialHair.FullBeard, "Barba cheia", "beard_full", Z(BodyZone.Head, BodyZone.Neck, BodyZone.Chest)),
         (FacialHair.Bandholz, "Barba longa", "beard_long", Z(BodyZone.Head, BodyZone.Neck, BodyZone.Chest)),
+        (FacialHair.Chevron, "Bigode cheio", "beard_chevron", Z(BodyZone.Head)),
+        (FacialHair.Horseshoe, "Bigode ferradura", "beard_horseshoe", Z(BodyZone.Head, BodyZone.Neck)),
+        (FacialHair.Pencil, "Bigode fino", "beard_pencil", Z(BodyZone.Head)),
     };
 
-    /// <summary>Posições no shader: uma por região de tatuagem e, por último, a barba.</summary>
-    public static readonly int Slots = RegionCount + 1;
+    /// <summary>Posições no shader: uma por região de tatuagem, a barba e, por último, o óculos.</summary>
+    public static readonly int Slots = RegionCount + 2;
+    public static readonly int GlassesSlot = RegionCount + 1;
+
+    /// <summary>
+    /// Óculos nos sprites: desenho pixel a pixel em volta da cabeça, como a barba. Os cinzas são códigos
+    /// (ver glasses_ink no SpritePerson): armação, reflexo da lente, sombra e pele em meio-tom.
+    /// </summary>
+    public const string GlassesDark = "glasses_dark", GlassesClear = "glasses_clear";
 
     /// <summary>Desenhos de uma região (para o editor e o sorteio).</summary>
     public static Design[] Of(TattooRegion region) => Array.FindAll(All, d => d.Region == region);
@@ -179,6 +189,8 @@ public static class Tattoos
             int width = 0, height = 1;
             var files = new List<string>(Array.ConvertAll(All, d => d.File));
             files.AddRange(Array.ConvertAll(Beards, b => b.File));
+            files.Add(GlassesDark);
+            files.Add(GlassesClear);
             foreach (var file in files)
             {
                 var path = $"res://assets/tattoos/{file}.png";
@@ -268,9 +280,9 @@ uniform float tat_radius[{Slots}];  // em volta: longe disso do eixo já é outr
 uniform float tat_rows[{Slots}];    // altura do desenho em pixels
 uniform vec4 tat_rect[{Slots}];     // onde está o desenho no atlas
 
-vec4 tattoo_ink(vec3 p, vec3 n, int zone, vec2 quad_uv, bool skin) {{
+vec4 tattoo_ink_in(vec3 p, vec3 n, int zone, vec2 quad_uv, bool skin, int first, int last) {{
     vec4 ink = vec4(0.0);
-    for (int r = 0; r < {Slots}; r++) {{
+    for (int r = first; r < last; r++) {{
         int kind = tat_kind[r];
         if (kind == 0 || ((tat_zones[r] >> zone) & 1) == 0 || (!skin && tat_over[r] == 0))
             continue;
@@ -338,6 +350,15 @@ vec4 tattoo_ink(vec3 p, vec3 n, int zone, vec2 quad_uv, bool skin) {{
             ink = c;
     }}
     return ink;
+}}
+
+vec4 tattoo_ink(vec3 p, vec3 n, int zone, vec2 quad_uv, bool skin) {{
+    return tattoo_ink_in(p, n, zone, quad_uv, skin, 0, {GlassesSlot});
+}}
+
+// Óculos (sprites): o cinza cru do desenho, que é o código do pixel (alfa 0 = nada).
+vec4 glasses_ink(vec3 p, vec3 n, int zone, vec2 quad_uv) {{
+    return tattoo_ink_in(p, n, zone, quad_uv, true, {GlassesSlot}, {Slots});
 }}
 ";
 
@@ -421,6 +442,18 @@ vec4 tattoo_ink(vec3 p, vec3 n, int zone, vec2 quad_uv, bool skin) {{
             anchor[RegionCount] = joints.HeadBase + new Vector3(0, 0.11f, 0.225f);   // frente do rosto, na sobrancelha
             var c = outfit.BeardColor.SrgbToLinear();
             tint[RegionCount] = new Vector4(c.R, c.G, c.B, 1);
+        }
+
+        if (outfit.Accessories.HasFlag(Accessory.Sunglasses))
+        {
+            var g = GlassesSlot;
+            var file = outfit.ClearLenses ? GlassesClear : GlassesDark;
+            Fill(g, file, BeardPlacement with { Zones = Z(BodyZone.Head) });
+            over[g] = 1;
+            screenTop[g] = 1;
+            if (Pixels.TryGetValue(file, out var px))
+                size[g].X = px.X * PixelWidth;
+            anchor[g] = joints.HeadBase + new Vector3(0, 0.11f, 0.225f);
         }
 
         material.SetShaderParameter("tattoo_atlas", atlas);

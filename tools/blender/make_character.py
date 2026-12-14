@@ -37,7 +37,8 @@ BODY = material("Body", "#d2c2a4", roughness=0.8)
 ZONES = ["HEAD", "HAIR", "NECK", "CHEST", "SLEEVE_SHORT", "SLEEVE_UPPER", "FOREARM", "HAND",
          "ABDOMEN", "PELVIS", "THIGH_TOP", "THIGH_MID", "THIGH_LOW", "KNEE", "SHIN", "SOCK", "FOOT",
          "FINGERS",   # dedos à parte da mão (luva sem dedos)
-         "HAIR_STYLE"]   # penteados (malhas por cima da cabeça); HAIR é o couro cabeludo
+         "HAIR_STYLE",   # penteados (malhas por cima da cabeça); HAIR é o couro cabeludo
+         "SKIRT"]        # saia e vestidos (malha que une as pernas, por cima delas)
 ZONE_SCALE = 32.0
 Z = {name: i for i, name in enumerate(ZONES)}
 ZONE_LAYER = None  # camada int das faces durante a construção (zona + 1; 0 = ainda sem zona)
@@ -408,8 +409,8 @@ def build_bust(bm, w, d):
         pts = []
         # (altura relativa, quanto avança, meia-largura, meia-altura do anel)
         for dz, out, hw in ((r * 1.35, 0.0, r * 0.80), (r * 0.50, r * 0.70, r * 1.0),
-                            (-r * 0.15, r * 0.95, r * 0.95), (-r * 0.70, r * 0.55, r * 0.75),
-                            (-r * 0.95, 0.0, r * 0.62)):
+                            (-r * 0.15, r * 1.0, r * 0.97), (-r * 0.80, r * 0.78, r * 0.80),
+                            (-r * 1.30, 0.0, r * 0.64)):   # embaixo mais cheia e mais baixa (1 pixel)
             for a in range(8):
                 ang = a * math.pi / 4
                 x = cx + math.cos(ang) * hw
@@ -848,6 +849,228 @@ def build_hair(name, build, arm):
     obj.modifiers.new("Armature", "ARMATURE").object = arm
     return obj
 
+# --------------------------------------------------------------------------- roupas com volume
+# Roupas mais grossas que o corpo (jaqueta, moletom, casaco de pele, calça de moletom) e as que unem
+# as pernas (saia, vestidos): malhas à parte ("<variação>_Garment_<Nome>"), presas aos mesmos ossos.
+# As de tronco e de perna são as faces do corpo infladas pela normal; saia e vestidos são um cone da
+# cintura até a barra. Guardam a zona e a posição de repouso do corpo embaixo: o jogo pinta a roupa
+# igual (mesma cor e detalhes), só com mais volume. A ordem tem que bater com Garments.Shells.
+
+TOP_ZONES = ("CHEST", "ABDOMEN", "SLEEVE_SHORT", "SLEEVE_UPPER", "FOREARM", "PELVIS")
+LEG_ZONES = ("PELVIS", "THIGH_TOP", "THIGH_MID", "THIGH_LOW", "KNEE", "SHIN")
+SHELLS = {   # nome: (zonas, espessura em m, altura mínima da face)
+    "Jacket": (TOP_ZONES, 0.02, 0.97),
+    "Hoodie": (TOP_ZONES, 0.026, 0.95),
+    "Fur": (TOP_ZONES, 0.036, 0.93),
+    "Sweatpants": (LEG_ZONES, 0.022, 0.36),   # abaixo disso o punho aperta (e a bota fica por cima)
+}
+
+
+def finish_garment(name, bm, body, arm):
+    obj = to_object(name, bm)
+    for g in body.vertex_groups:   # mesma ordem dos índices do corpo
+        obj.vertex_groups.new(name=g.name)
+    colors = next(a for a in obj.data.color_attributes if a.data_type == "FLOAT_COLOR")
+    obj.data.color_attributes.active_color = colors
+    obj.parent = arm
+    obj.modifiers.new("Armature", "ARMATURE").object = arm
+    return obj
+
+
+def set_rest_uv(bm, faces):
+    uv_xz, uv_yz = bm.loops.layers.uv["rest_xz"], bm.loops.layers.uv["rest_yz"]
+    for f in faces:
+        for loop in f.loops:
+            co = loop.vert.co
+            loop[uv_xz].uv = (co.x, co.z)
+            loop[uv_yz].uv = (co.y, co.z)
+
+
+def set_zone(bm, faces, zone):
+    zl = bm.loops.layers.float_color.values()[0]   # o atributo de cor das zonas (no corpo, "zone.001")
+    for f in faces:
+        for loop in f.loops:
+            loop[zl] = (zone / ZONE_SCALE, 0.0, 0.0, 1.0)
+
+
+def inflated_shell(name, body, arm, zones, thick, zmin):
+    """Faces do corpo nessas zonas, empurradas para fora (a posição de repouso continua a do corpo)."""
+    bm = bmesh.new()
+    bm.from_mesh(body.data)
+    bm.normal_update()
+    zl = bm.faces.layers.int["zone"]   # zona + 1
+    keep = {Z[z] + 1 for z in zones}
+    dead = [f for f in bm.faces if f[zl] not in keep or f.calc_center_median().z < zmin]
+    for v in bm.verts:
+        v.co += v.normal * thick
+    bmesh.ops.delete(bm, geom=dead, context="FACES")
+    if name.endswith("Hoodie"):
+        # Capuz caído nas costas, logo abaixo da nuca.
+        deform = bm.verts.layers.deform.verify()
+        chest = body.vertex_groups["Chest"].index
+        made = bmesh.ops.create_uvsphere(bm, u_segments=10, v_segments=6, radius=1.0)
+        for v in made["verts"]:
+            v.co = Vector((v.co.x * 0.095, v.co.y * 0.05 - 0.105, v.co.z * 0.065 + M["neck_bottom"] - 0.03))
+            v[deform].clear()
+            v[deform][chest] = 1.0
+        faces = {f for v in made["verts"] for f in v.link_faces}
+        set_zone(bm, faces, Z["CHEST"])
+        set_rest_uv(bm, faces)
+    return finish_garment(name, bm, body, arm)
+
+
+def skirt_cone(name, body, arm, hem_zone, flare):
+    """Saia/vestido: cone da cintura até o fim da zona hem_zone, por fora das duas pernas juntas."""
+    data = body.data
+    zone_attr = data.attributes["zone"]   # zona + 1, por face
+    leg = {Z[z] for z in ("PELVIS", "THIGH_TOP", "THIGH_MID", "THIGH_LOW", "KNEE", "SHIN")}
+    verts, centers = set(), []
+    hem = 9.0
+    for p in data.polygons:
+        zone = zone_attr.data[p.index].value - 1
+        if zone in leg:
+            verts.update(p.vertices)
+            centers.append((p.center.z, zone))
+            if zone == Z[hem_zone]:
+                hem = min(hem, min(data.vertices[i].co.z for i in p.vertices))
+    pts = [data.vertices[i].co.copy() for i in verts]
+    pelvis = [c for c in pts if c.z > M["pelvis_bottom"]]
+    cy = sum(c.y for c in pelvis) / len(pelvis)
+    top = M["pelvis_top"] - 0.01
+    hem -= 0.01
+    sectors, rings = 24, max(5, round((top - hem) / 0.05))
+    dirs = [(math.cos(i * math.tau / sectors), math.sin(i * math.tau / sectors)) for i in range(sectors)]
+    radii = []
+    prev = None
+    for k in range(rings + 1):
+        z = top + (hem - top) * k / rings
+        near = [c for c in pts if abs(c.z - z) < 0.035]
+        r = []
+        for i, (dx, dy) in enumerate(dirs):
+            reach = max((c.x * dx + (c.y - cy) * dy for c in near), default=prev[i] if prev else 0.1)
+            reach += 0.022 + flare * (top - z)
+            r.append(max(reach, prev[i]) if prev else reach)
+        radii.append(r)
+        prev = r
+
+    bm = bmesh.new()
+    deform = bm.verts.layers.deform.verify()
+    groups = {g.name: g.index for g in body.vertex_groups}
+    bm.loops.layers.uv.new("rest_xz")
+    bm.loops.layers.uv.new("rest_yz")
+    grid, face_zones = [], []
+    for k, r in enumerate(radii):
+        t = k / rings
+        z = top + (hem - top) * t
+        row = []
+        for i, (dx, dy) in enumerate(dirs):
+            v = bm.verts.new((dx * r[i], cy + dy * r[i], z))
+            # A barra acompanha metade do movimento das pernas (cada lado puxa mais a perna dele).
+            legs = 0.55 * t
+            v[deform][groups["Hips"]] = 1.0 - legs
+            if legs > 0:
+                v[deform][groups["UpperLeg.R"]] = legs * (0.5 + 0.5 * dx)
+                v[deform][groups["UpperLeg.L"]] = legs * (0.5 - 0.5 * dx)
+            row.append(v)
+        grid.append(row)
+    for k in range(rings):
+        z = top + (hem - top) * (k + 0.5) / rings
+        zone = Z["SKIRT"]
+        faces = []
+        for i in range(sectors):
+            j = (i + 1) % sectors
+            faces.append(bm.faces.new((grid[k][i], grid[k][j], grid[k + 1][j], grid[k + 1][i])))
+            face_zones.append(zone)
+        set_rest_uv(bm, faces)
+    # Normais para fora (o recalc do to_object acerta pela malha fechada; o cone é aberto).
+    for f in bm.faces:
+        c = f.calc_center_median()
+        f.normal_update()
+        if f.normal.dot(Vector((c.x, c.y - cy, 0))) < 0:
+            f.normal_flip()
+    obj = to_object(name, bm)
+    for f in obj.data.polygons:   # o recalc pode desvirar: confere de novo
+        c = f.center
+        if f.normal.dot(Vector((c.x, c.y - cy, 0))) < 0:
+            f.flip()
+    for g in body.vertex_groups:
+        obj.vertex_groups.new(name=g.name)
+    # Zonas como no cabelo (atributo criado no objeto: o criado no bmesh não sai no .glb).
+    colors = obj.data.color_attributes.new("zone", "FLOAT_COLOR", "CORNER")
+    for poly, zone in zip(obj.data.polygons, face_zones):
+        for li in poly.loop_indices:
+            colors.data[li].color = (zone / ZONE_SCALE, 0.0, 0.0, 1.0)
+    obj.data.color_attributes.active_color = colors
+    obj.parent = arm
+    obj.modifiers.new("Armature", "ARMATURE").object = arm
+    return obj
+
+
+def leg_web(name, body, arm, hem_zone):
+    """Vestido justo: as pernas são pintadas como calça e este plano une o vão entre elas (preso a
+    cada perna pelo seu lado: na passada ele estica na diagonal entre as duas)."""
+    data = body.data
+    zone_attr = data.attributes["zone"]
+    hem = min(data.vertices[i].co.z for p in data.polygons
+              if zone_attr.data[p.index].value - 1 == Z[hem_zone] for i in p.vertices)
+    top = M["pelvis_bottom"] + 0.05
+    rings = max(4, round((top - hem) / 0.05))
+    groups = {g.name: g.index for g in body.vertex_groups}
+
+    def center(s, z):
+        hip, knee, ankle, _t = leg_joints(s)
+        a, b = (hip, knee) if z >= knee.z else (knee, ankle)
+        t = (a.z - z) / (a.z - b.z)
+        return a.lerp(b, max(0.0, min(1.0, t))), knee.z
+
+    bm = bmesh.new()
+    deform = bm.verts.layers.deform.verify()
+    bm.loops.layers.uv.new("rest_xz")
+    bm.loops.layers.uv.new("rest_yz")
+    grid = {}
+    for k in range(rings + 1):
+        z = top + (hem - top) * k / rings
+        depth = 0.042 + (0.026 - 0.042) * min(1.0, (top - z) / 0.4)
+        for s in (1, -1):
+            c, knee_z = center(s, z)
+            # Abaixo do joelho, a canela; perto dele, metade de cada osso.
+            lower = max(0.0, min(1.0, (knee_z + 0.04 - z) / 0.08))
+            for side, dy in (("f", depth), ("b", -depth)):
+                v = bm.verts.new((c.x, c.y + dy, z))
+                v[deform][groups[f"UpperLeg.{SIDE[s]}"]] = 1.0 - lower
+                if lower > 0:
+                    v[deform][groups[f"LowerLeg.{SIDE[s]}"]] = lower
+                grid[k, s, side] = v
+    for k in range(rings):
+        for side in ("f", "b"):
+            bm.faces.new((grid[k, 1, side], grid[k, -1, side], grid[k + 1, -1, side], grid[k + 1, 1, side]))
+    set_rest_uv(bm, bm.faces)
+    obj = to_object(name, bm)
+    # Frente para +Y, trás para -Y (o recalc do to_object não sabe disso num plano solto).
+    mid = sum(v.co.y for v in obj.data.vertices) / len(obj.data.vertices)
+    for f in obj.data.polygons:
+        if (f.center.y - mid) * f.normal.y < 0:
+            f.flip()
+    for g in body.vertex_groups:
+        obj.vertex_groups.new(name=g.name)
+    colors = obj.data.color_attributes.new("zone", "FLOAT_COLOR", "CORNER")
+    for c in colors.data:
+        c.color = (Z["SKIRT"] / ZONE_SCALE, 0.0, 0.0, 1.0)
+    obj.data.color_attributes.active_color = colors
+    obj.parent = arm
+    obj.modifiers.new("Armature", "ARMATURE").object = arm
+    return obj
+
+
+def build_garments(name, body, arm):
+    for shell, (zones, thick, zmin) in SHELLS.items():
+        inflated_shell(f"{name}_Garment_{shell}", body, arm, zones, thick, zmin)
+    skirt_cone(f"{name}_Garment_SkirtShort", body, arm, "THIGH_MID", 0.03)
+    skirt_cone(f"{name}_Garment_SkirtLong", body, arm, "SHIN", 0.035)
+    leg_web(f"{name}_Garment_TightShort", body, arm, "THIGH_MID")
+    leg_web(f"{name}_Garment_TightLong", body, arm, "KNEE")
+
+
 # --------------------------------------------------------------------------- montagem
 
 
@@ -991,6 +1214,7 @@ def main():
         else:
             for style, build in styles.items():
                 build_hair(f"{name}_Hair_{style}", build, arm)
+            build_garments(name, body, arm)
     if lineup:
         finish("hair", ortho_scale=4.8, center_z=1.62)
     else:

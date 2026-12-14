@@ -26,4 +26,5 @@ public enum BodyZone
     Foot,
     Fingers,       // dedos (luva sem dedos deixa à mostra)
     HairStyle,     // penteado (malha por cima da cabeça); Hair é o couro cabeludo embaixo dele
+    Skirt,         // saia e vestidos (malha que une as pernas e fica por cima delas)
 }

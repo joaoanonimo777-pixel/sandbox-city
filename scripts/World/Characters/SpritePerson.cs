@@ -24,7 +24,8 @@ public partial class SpritePerson : Node3D
     private static readonly string AccessoryOrder = string.Join(", ", System.Array.ConvertAll(new[]
     {
         Accessory.Chain, Accessory.Choker, Accessory.CrossChain, Accessory.Bracelet, Accessory.Watch,
-        Accessory.Earrings, Accessory.EyePatch, Accessory.Sunglasses, Accessory.Cigarette,
+        Accessory.Earrings, Accessory.DropEarrings, Accessory.HoopEarrings, Accessory.EyePatch, Accessory.Sunglasses,
+        Accessory.Beret, Accessory.Cap, Accessory.CapBack, Accessory.Hat, Accessory.CowboyHat, Accessory.TopHat, Accessory.Cigarette,
     }, a => System.Array.IndexOf(Accessories.All, a)));
 
     private static readonly string Code = $@"
@@ -67,8 +68,9 @@ const int ACC_ORDER[{Accessories.All.Length}] = int[]({AccessoryOrder});
 const int SURFACE_LAYER = {SpriteBaker.SurfaceLayer};
 // Para cima da câmera dos sprites (mesmos ângulos do gerador), no mundo.
 const vec3 CAMERA_UP = vec3({Num(CameraUp.X)}, {Num(CameraUp.Y)}, {Num(CameraUp.Z)});
-// Acessórios que ganham uma linha preta embaixo (relevo): correntes, óculos, pulseira, relógio.
-const int RAISED = (1 << 0) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 7) | (1 << 8);
+// Acessórios que ganham uma linha preta embaixo (relevo): pulseira e relógio (as correntes trazem a
+// própria sombra no desenho).
+const int RAISED = (1 << 4) | (1 << 5);
 
 // Penteado (folha *_hair.png, veja SpriteBaker): RGB = normal, A = há cabelo. 0 = sem penteado.
 uniform sampler2D hair_sheet : filter_nearest;
@@ -77,7 +79,13 @@ uniform float hair_styles = 10.0;
 uniform int hair_texture = 0;      // 0 lisa, 1 cachos, 2 tranças, 3 ondas
 const int HAIR_ZONE = {(int)BodyZone.HairStyle};
 // Acessórios que o cabelo cobre: correntes no pescoço e brincos.
-const int UNDER_HAIR = (1 << 0) | (1 << 1) | (1 << 7) | (1 << 8);
+const int UNDER_HAIR = (1 << 0) | (1 << 1) | (1 << 7) | (1 << 8) | (1 << 9) | (1 << 10);
+// Óculos: nos sprites é desenhado pixel a pixel (glasses_ink), não a camada gerada do modelo.
+const int SUNGLASSES = 3;
+// Reflexos da lente escura: claro, médio e escuro (os mesmos em qualquer cor de armação).
+const vec3 LENS_STREAK = vec3(0.313, 0.363, 0.433);
+const vec3 LENS_MID = vec3(0.161, 0.183, 0.223);
+const vec3 LENS_DARK = vec3(0.125, 0.130, 0.200);
 
 varying float band;
 varying vec2 sun_screen;
@@ -118,6 +126,50 @@ vec4 extra(int layer, vec2 quad_uv) {{
     return texture(extras, (vec2(float(frame), float(direction) + float(layer) * grid.y) + quad_uv) / g);
 }}
 
+// Roupas com volume (folha *_shells.png, veja SpriteBaker): uma camada por malha de Garments.Shells.
+// Onde várias têm pixel, vale a primeira de SHELL_ORDER (o casaco por cima da saia e da calça).
+uniform sampler2D shells : filter_nearest;
+uniform int shell_bits = 0;
+const int SHELL_LAYERS = {SpriteBaker.ShellLayers};
+const int SHELL_ORDER[{SpriteBaker.ShellLayers}] = int[](2, 1, 0, 5, 4, 7, 6, 3);
+
+const int SKIRT_BITS = (1 << 4) | (1 << 5);   // saia/vestido curto e vestido longo
+const int SKIRT_ZONE = {(int)BodyZone.Skirt};
+
+vec4 shell_at(vec2 quad_uv, int bits) {{
+    if (quad_uv.x < 0.0 || quad_uv.y < 0.0 || quad_uv.x >= 1.0 || quad_uv.y >= 1.0)
+        return vec4(0.0);
+    vec2 g = vec2(grid.x, grid.y * float(SHELL_LAYERS));
+    for (int i = 0; i < SHELL_LAYERS; i++) {{
+        int k = SHELL_ORDER[i];
+        if ((((shell_bits & bits) >> k) & 1) == 0)
+            continue;
+        vec4 s = texture(shells, (vec2(float(frame), float(direction) + float(k) * grid.y) + quad_uv) / g);
+        if (s.a > 0.5)
+            return s;
+    }}
+    return vec4(0.0);
+}}
+
+// Pixel da folha do corpo (coordenada na folha) com as roupas de volume (mesmo formato: zona, faixa
+// de luz, dobra): a saia e os vestidos por cima de tudo (a perna só aparece onde sai da saia, na
+// passada); as outras só onde não há corpo (deixam a figura mais larga).
+vec4 body_px(vec2 sheet_uv) {{
+    vec2 q = sheet_uv * grid - vec2(float(frame), float(direction));
+    if ((shell_bits & SKIRT_BITS) != 0) {{
+        vec4 s = shell_at(q, SKIRT_BITS);
+        if (s.a > 0.5)
+            return s;
+    }}
+    vec4 t = texture(sheet, sheet_uv);
+    if (t.a < 0.5 && (shell_bits & ~SKIRT_BITS) != 0) {{
+        vec4 s = shell_at(q, ~SKIRT_BITS);
+        if (s.a > 0.5)
+            return s;
+    }}
+    return t;
+}}
+
 // Cabelo do penteado no mesmo quadro (alfa 0 fora dele ou sem penteado).
 vec4 hair_at(vec2 quad_uv) {{
     if (hair_style <= 0 || quad_uv.x < 0.0 || quad_uv.y < 0.0 || quad_uv.x >= 1.0 || quad_uv.y >= 1.0)
@@ -145,6 +197,7 @@ float tattoo_screen_row(vec3 b) {{
 }}
 {Tattoos.ShaderCode}
 {Scalp.ShaderCode}
+{Garments.ShaderCode}
 
 // Normal do corpo (eixos do Blender, no modelo) virada para o mundo e comparada com o sol: 3 faixas,
 // com os mesmos limites usados ao gerar as folhas.
@@ -174,23 +227,17 @@ vec3 highlight_tone(vec3 c) {{
     return mix(c, vec3(1.0, 0.97, 0.9), 0.45);
 }}
 
-// Correntes em tons: onde a peça tem 2 pixels de altura, o de cima pega brilho e o de baixo o
-// segundo tom; no fio de 1 pixel os tons se alternam, como elos.
-vec3 chain_tone(int k, vec3 c, vec2 quad_uv) {{
-    bool up = acc_at(k, quad_uv, vec2(0.0, -1.0));
-    bool down = acc_at(k, quad_uv, vec2(0.0, 1.0));
-    ivec2 px = ivec2(floor(quad_uv * cell));
-    if (up && !down)
-        return second_tone(c);
-    if (!up && down)
-        return highlight_tone(c);
-    if (!up && !down)
-        return (px.x & 1) == 1 ? second_tone(c) : c;
-    bool left = acc_at(k, quad_uv, vec2(-1.0, 0.0));
-    bool right = acc_at(k, quad_uv, vec2(1.0, 0.0));
-    if (!left && !right)
-        return (px.y & 1) == 1 ? second_tone(c) : c;
-    return c;
+// Correntes desenhadas pixel a pixel (ChainArt): o tom do pixel vira cor (rgb) e faixa de luz (a),
+// tirados da cor da corrente. Com o dourado padrão: 1 FFFEC8, 2 FFD34B, 3 D39B3A, 4 B98534,
+// 5 92612C, 6 8B6026, 7 F2B644 (o 8, sombra no corpo, não passa por aqui).
+vec4 chain_color(vec3 c, int tone) {{
+    if (tone == 1) return vec4(highlight_tone(c), 1.0);
+    if (tone == 2) return vec4(c, 1.0);
+    if (tone == 3) return vec4(second_tone(c), 1.0);
+    if (tone == 4) return vec4(second_tone(c), 0.55);
+    if (tone == 5) return vec4(second_tone(c), 0.0);
+    if (tone == 6) return vec4(c * edge_shade, 0.0);
+    return vec4(c, 0.55);
 }}
 
 // Lente dos óculos: faixas diagonais de reflexo, como no vidro dos carros.
@@ -260,7 +307,7 @@ void fragment() {{
     vec2 lo = vec2(float(frame), float(direction)) / grid;
     vec2 hi = lo + 1.0 / grid - o * 0.5;
     vec2 uv = lo + UV / grid;
-    vec4 t = texture(sheet, uv);
+    vec4 t = body_px(uv);
     vec4 hr = hair_at(UV);
     bool hair = hr.a > 0.5;
 
@@ -269,21 +316,28 @@ void fragment() {{
     vec3 accessory_color = vec3(0.0);
     float accessory_band = 0.0;
     int top_k = -1;
+    bool chain_shadow = false;   // sombra da corrente no corpo (pixel 8 do desenho)
     for (int i = 0; i < ACCESSORY_LAYERS; i++) {{
         int k = ACC_ORDER[i];
-        if (((accessories >> k) & 1) == 0 || (hair && ((UNDER_HAIR >> k) & 1) == 1))
+        if (((accessories >> k) & 1) == 0 || k == SUNGLASSES || (hair && ((UNDER_HAIR >> k) & 1) == 1))
             continue;
         vec4 a = extra(k, UV);
         if (a.a > 0.5) {{
-            top_k = k;
+            int tone = int(round(a.r * 255.0 / {ChainArt.ToneScale}.0));
+            if (tone == 8) {{
+                chain_shadow = true;
+                continue;
+            }}
             int part = int(round(a.b * 255.0 / 80.0));
+            top_k = k;
             has_accessory = true;
             accessory_color = part == 1 ? silver : (part == 2 ? ember : accessory_colors[k]);
-            if (part == 3)
-                accessory_color = lens_tone(accessory_color, UV);
-            else if (part == 0 && (k == 0 || k == 7 || k == 8))
-                accessory_color = chain_tone(k, accessory_color, UV);
             accessory_band = part == 2 ? 1.0 : band_of(a.g);
+            if (tone >= 1 && tone <= 7) {{
+                vec4 c = chain_color(accessory_colors[k], tone);
+                accessory_color = c.rgb;
+                accessory_band = c.a;
+            }}
         }}
     }}
 
@@ -303,7 +357,7 @@ void fragment() {{
         float found = 0.0;
         vec3 color = vec3(0.0);
         for (int i = 0; i < 4; i++) {{
-            vec4 n = texture(sheet, clamp(uv + dirs[i] * o, lo, hi));
+            vec4 n = body_px(clamp(uv + dirs[i] * o, lo, hi));
             vec2 toward = vec2(dirs[i].x, -dirs[i].y);   // na tela, y para cima
             if (edge_mode != 0 && dot(toward, sun_screen) <= 0.05)
                 continue;
@@ -330,12 +384,14 @@ void fragment() {{
         // Faixa de luz calculada agora, com a normal guardada na folha e o sol de agora (o sol pode
         // mudar com a hora do dia). Sem normal no pixel, usa a faixa gerada junto da folha.
         int b = int(round(t.g * 255.0 / 100.0));
-        vec4 nrm = hair ? vec4(hr.rgb, 1.0) : extra(SURFACE_LAYER + 1, UV);
+        // Na saia, a superfície guardada é a da perna embaixo dela: luz da folha, sem tatuagem.
+        bool skirt = !hair && zone == SKIRT_ZONE;
+        vec4 nrm = hair ? vec4(hr.rgb, 1.0) : (skirt ? vec4(0.0) : extra(SURFACE_LAYER + 1, UV));
         if ((runtime_light || hair) && nrm.a > 0.5)
             b = light_band(nrm.rgb * 2.0 - 1.0);
         // Dobras um tom mais escuras: o que fica atrás de outra parte do corpo (marcado na folha)
         // e a linha logo abaixo de outra cor (barra da camisa, manga, queixo, franja).
-        vec4 above = texture(sheet, clamp(uv - vec2(0.0, o.y), lo, hi));
+        vec4 above = body_px(clamp(uv - vec2(0.0, o.y), lo, hi));
         bool hair_above = hair_at(UV - vec2(0.0, 1.0 / cell.y)).a > 0.5;
         int up_zone = hair_above ? HAIR_ZONE : clamp(int(round(above.r * 255.0 / 8.0)), 0, {CharacterMaterial.ZoneCount - 1});
         bool seam = (above.a > 0.5 || hair_above) && distance(zone_colors[up_zone], zone_colors[zone]) > 0.05;
@@ -357,14 +413,48 @@ void fragment() {{
         // cada pixel do desenho.
         {{
             vec4 pos = extra(SURFACE_LAYER, UV);
-            if (pos.a > 0.5 && !hair) {{
+            if (pos.a > 0.5 && !hair && !skirt) {{
                 vec3 rest = vec3(-0.8, -0.4, 0.0) + pos.rgb * vec3(1.6, 0.8, 2.0);   // SpriteBaker.SurfaceMin/Range
                 vec3 n = nrm.rgb * 2.0 - 1.0;
+                vec4 gi = garment_ink(rest, zone, zone_skin[zone] > 0.5);
+                color = mix(color, gi.rgb, gi.a);
                 vec4 sc = scalp_ink(rest, zone);
                 color = mix(color, sc.rgb, sc.a);
                 vec4 ink = tattoo_ink(rest, n, zone, UV, zone_skin[zone] > 0.5);
                 color = mix(color, ink.rgb, ink.a);
             }}
+        }}
+        // Óculos pixel a pixel: armação (cor do óculos), reflexo da lente, sombra (um tom escuro do que
+        // está embaixo: encaixe do nariz, borda da lente de grau, relevo) e pele em meio-tom.
+        if (((accessories >> SUNGLASSES) & 1) == 1 && !hair) {{
+            vec4 pos = extra(SURFACE_LAYER, UV);
+            if (pos.a > 0.5) {{
+                vec3 rest = vec3(-0.8, -0.4, 0.0) + pos.rgb * vec3(1.6, 0.8, 2.0);
+                vec4 g = glasses_ink(rest, nrm.rgb * 2.0 - 1.0, zone, UV);
+                if (g.a > 0.5) {{
+                    // Armação e reflexos com luz cheia: o óculos fica de uma cor só, sem as faixas de sombra.
+                    if (g.r < 0.28)
+                        band = 1.0;
+                    if (g.r < 0.04)
+                        color = accessory_colors[SUNGLASSES];
+                    else if (g.r < 0.09)
+                        color = LENS_DARK;
+                    else if (g.r < 0.17)
+                        color = LENS_MID;
+                    else if (g.r < 0.28)
+                        color = LENS_STREAK;
+                    else if (g.r < 0.53) {{
+                        color *= edge_shade;
+                        band = 0.0;
+                    }} else
+                        band = 0.55;
+                }}
+            }}
+        }}
+        // Sombra da corrente no corpo: um tom mais escuro da pele ou da roupa embaixo.
+        if (chain_shadow) {{
+            color *= edge_shade;
+            band = 0.0;
         }}
         // Relevo embaixo dos acessórios, e o cigarro na frente do corpo (do ombro, do peito):
         // contorno em volta dele também, por cima da pele/roupa, para ele destacar.
@@ -421,7 +511,10 @@ void light() {{
     private bool? _female;
     private float _density;
     private Outfit _outfit;
-    private bool _hasHair;
+    private bool _hasHair, _hasShells;
+    private string _hairSheet;
+
+    private static bool Exists(string path) => path.StartsWith("res://") ? ResourceLoader.Exists(path) : FileAccess.FileExists(path);
 
     public override void _Ready()
     {
@@ -501,10 +594,13 @@ void light() {{
             _material.SetShaderParameter("sheet", SpriteBaker.Load(SpriteBaker.SheetPath(Person.Female, Density)));
             _material.SetShaderParameter("extras", SpriteBaker.Load(SpriteBaker.ExtrasPath(Person.Female, Density)));
             var hairPath = SpriteBaker.HairPath(Person.Female, Density);
-            _hasHair = hairPath.StartsWith("res://") ? ResourceLoader.Exists(hairPath) : FileAccess.FileExists(hairPath);
-            if (_hasHair)
-                _material.SetShaderParameter("hair_sheet", SpriteBaker.Load(hairPath));
+            _hasHair = Exists(hairPath);
+            _hairSheet = null;
             _material.SetShaderParameter("hair_styles", (float)SpriteBaker.HairStyles);
+            var shellsPath = SpriteBaker.ShellsPath(Person.Female, Density);
+            _hasShells = Exists(shellsPath);
+            if (_hasShells)
+                _material.SetShaderParameter("shells", SpriteBaker.Load(shellsPath));
         }
         if (!ReferenceEquals(_outfit, Person.Outfit))
         {
@@ -520,6 +616,18 @@ void light() {{
             _material.SetShaderParameter("zone_skin", System.Array.ConvertAll(_outfit.SkinZones(), s => s ? 1f : 0f));
             _material.SetShaderParameter("accessories", (int)_outfit.Accessories);
             _material.SetShaderParameter("hair_style", _hasHair ? (int)_outfit.HairStyle : 0);
+            _material.SetShaderParameter("shell_bits", _hasShells ? Garments.ShellMask(_outfit) : 0);
+            // Com chapéu, os penteados cortados embaixo dele (se a folha existir).
+            if (_hasHair)
+            {
+                var hatPath = SpriteBaker.HatHairPath(Person.Female, Density);
+                var path = Garments.WearsHat(_outfit) && Exists(hatPath) ? hatPath : SpriteBaker.HairPath(Person.Female, Density);
+                if (path != _hairSheet)
+                {
+                    _hairSheet = path;
+                    _material.SetShaderParameter("hair_sheet", SpriteBaker.Load(path));
+                }
+            }
             _material.SetShaderParameter("hair_texture", _outfit.HairStyle switch
             {
                 HairStyle.Curly or HairStyle.Afro or HairStyle.Puff or HairStyle.Ringlets => 1,
@@ -534,6 +642,7 @@ void light() {{
             }));
             Tattoos.Apply(_material, _outfit, Person.Female);
             Scalp.Apply(_material, _outfit);
+            Garments.Apply(_material, _outfit);
         }
     }
 }

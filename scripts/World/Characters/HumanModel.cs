@@ -50,7 +50,9 @@ public partial class HumanModel : Node3D
         var rebuild = female != Female;
         var newHair = outfit.HairStyle != Outfit.HairStyle;
         var newAccessories = outfit.Accessories != Outfit.Accessories
-            || !System.Linq.Enumerable.SequenceEqual(outfit.AccessoryColors, Outfit.AccessoryColors);
+            || !System.Linq.Enumerable.SequenceEqual(outfit.AccessoryColors, Outfit.AccessoryColors)
+            || outfit.ClearLenses != Outfit.ClearLenses
+            || (outfit.Skin != Outfit.Skin && outfit.ClearLenses);
         Female = female;
         Outfit = outfit;
         if (_model == null)
@@ -64,6 +66,7 @@ public partial class HumanModel : Node3D
                 BuildAccessories();
             if (newHair)
                 ShowHairStyle();
+            ShowGarments();
         }
     }
 
@@ -86,6 +89,7 @@ public partial class HumanModel : Node3D
         }
 
         ShowHairStyle();
+        ShowGarments();
         _animator = new HumanAnimator(skeleton);
         _accessories.Clear();
         BuildAccessories();
@@ -93,6 +97,20 @@ public partial class HumanModel : Node3D
 
     /// <summary>Malha de um penteado (o .glb traz todos; só o do visual aparece).</summary>
     public static bool IsHairMesh(Node node) => node.Name.ToString().Contains("_Hair_");
+
+    /// <summary>Malha de roupa com volume (o .glb traz todas; veja Garments.Shells).</summary>
+    public static bool IsGarmentMesh(Node node) => node.Name.ToString().Contains("_Garment_");
+
+    private void ShowGarments()
+    {
+        var mask = Garments.ShellMask(Outfit);
+        foreach (var node in _model.FindChildren("*_Garment_*", nameof(MeshInstance3D), owned: false))
+        {
+            var name = node.Name.ToString();
+            var index = System.Array.FindIndex(Garments.Shells, s => name.EndsWith("_Garment_" + s));
+            ((MeshInstance3D)node).Visible = index >= 0 && (mask >> index & 1) == 1;
+        }
+    }
 
     private void ShowHairStyle()
     {

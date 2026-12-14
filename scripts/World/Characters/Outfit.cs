@@ -3,14 +3,31 @@ using Godot;
 
 namespace CidadeSandbox.World.Characters;
 
-public enum TopType { None, TankTop, TShirt, LongSleeve, CropTop }
-public enum BottomType { ShortShorts, Shorts, Pants }
+/// <summary>Parte de cima. Os vestidos cobrem também a parte de baixo (curto: até a coxa; longo: até a canela).</summary>
+public enum TopType { None, TankTop, TShirt, LongSleeve, CropTop, Dress, LongDress, TightDress, TightLongDress }
+public enum BottomType { ShortShorts, Shorts, Pants, Sweatpants, Skirt }
+
+/// <summary>Peça por cima da parte de cima (a de baixo aparece na abertura da frente).</summary>
+public enum OuterType { None, OpenShirt, Jacket, Hoodie, FurCoat, BlazerClosed, BlazerOpen }
+
+/// <summary>Gravata: tradicional ou borboleta (pintadas no peito, ver <see cref="Garments"/>).</summary>
+public enum TieType { None, Tie, BowTie }
+
+/// <summary>Gola da parte de cima: redonda (fechada), V ou decote fundo (pele à mostra no peito).</summary>
+public enum Neckline { Round, VNeck, Deep }
+
+/// <summary>Meia: baixa (escondida no tênis), cano alto (aparece acima do tênis) ou 7/8 (até acima do joelho).</summary>
+public enum SockType { Low, Crew, ThighHigh }
+
+/// <summary>Calçados (pintados no pé, ver <see cref="Garments"/>).</summary>
+public enum ShoeType { Sneakers, Heels, FlipFlops, Boots }
 
 /// <summary>Luvas: longa (até o antebraço), de motoqueiro (mão inteira até o pulso), sem dedos.</summary>
 public enum GloveType { None, Long, Biker, Fingerless }
 
 /// <summary>Pelos faciais (pintados na cor do cabelo, ver <see cref="Tattoos.Beards"/>).</summary>
-public enum FacialHair { None, Stubble, Sideburns, PetitGoatee, Handlebar, Anchor, BoxedBeard, FullBeard, Bandholz }
+public enum FacialHair { None, Stubble, Sideburns, PetitGoatee, Handlebar, Anchor, BoxedBeard, FullBeard, Bandholz,
+    Chevron, Horseshoe, Pencil }
 
 /// <summary>
 /// Penteados (malhas por cima da cabeça, ver make_character.py). None = raspado: só o couro
@@ -27,7 +44,8 @@ public enum HairStyle
 public enum Accessory
 {
     None = 0, Chain = 1, Earrings = 2, EyePatch = 4, Sunglasses = 8, Bracelet = 16, Watch = 32, Cigarette = 64,
-    Choker = 128, CrossChain = 256,
+    Choker = 128, CrossChain = 256, DropEarrings = 512, HoopEarrings = 1024,
+    Hat = 2048, Cap = 4096, TopHat = 8192, Beret = 16384, CapBack = 32768, CowboyHat = 65536,
 }
 
 /// <summary>
@@ -42,11 +60,21 @@ public sealed record Outfit
     public HairStyle HairStyle { get; init; }
     public TopType Top { get; init; }
     public Color TopColor { get; init; }
+    public Neckline Neckline { get; init; }
+    public OuterType Outer { get; init; }
+    public Color OuterColor { get; init; } = new("#3d6fa8");
+    public TieType Tie { get; init; }
+    public Color TieColor { get; init; } = new("#a8322d");
     public BottomType Bottom { get; init; }
     public Color BottomColor { get; init; }
-    public bool CrewSocks { get; init; }       // meia aparecendo acima do tênis
+    public SockType Socks { get; init; }
     public Color SockColor { get; init; }
     public Color ShoeColor { get; init; }
+    public ShoeType Shoes { get; init; }
+    public bool Belt { get; init; }
+    public Color BeltColor { get; init; } = new("#2a1d16");
+    /// <summary>Óculos de grau: lente transparente (a pele aparece); sem isso, lente escura. A cor do óculos pinta a armação.</summary>
+    public bool ClearLenses { get; init; }
     public GloveType Gloves { get; init; }
     public Color GloveColor { get; init; } = new("#2a2a2c");
     public FacialHair Beard { get; init; }
@@ -112,13 +140,39 @@ public sealed record Outfit
                 break;
         }
 
-        Paint(BottomColor, BodyZone.Pelvis, BodyZone.ThighTop);
-        if (Bottom is BottomType.Shorts or BottomType.Pants)
+        var dress = Top is TopType.Dress or TopType.LongDress or TopType.TightDress or TopType.TightLongDress;
+        if (!dress)
+            Paint(BottomColor, BodyZone.Pelvis, BodyZone.ThighTop);
+        if (!dress && Bottom is BottomType.Shorts or BottomType.Pants or BottomType.Sweatpants)
             Paint(BottomColor, BodyZone.ThighMid, BodyZone.ThighLow);
-        if (Bottom == BottomType.Pants)
+        if (!dress && Bottom == BottomType.Skirt)
+            Paint(BottomColor, BodyZone.Skirt);   // a saia é a malha por cima das pernas (que ficam de pele)
+        var longLegs = !dress && Bottom is BottomType.Pants or BottomType.Sweatpants;
+        if (longLegs)
             Paint(BottomColor, BodyZone.Knee, BodyZone.Shin, BodyZone.Sock);
-        else if (CrewSocks)
-            Paint(SockColor, BodyZone.Sock);
+        // Vestido (sem manga): tronco e a parte de baixo até a coxa ou até a canela.
+        if (dress)
+        {
+            // A saia do vestido é a malha por cima das pernas; as pernas ficam de pele (aparecem na
+            // passada, como num vestido de verdade).
+            Paint(TopColor, BodyZone.Chest, BodyZone.Abdomen, BodyZone.Pelvis, BodyZone.ThighTop, BodyZone.Skirt);
+            // Justo: as pernas pintadas como calça até a barra (o vão entre elas é a malha, na zona Skirt).
+            if (Top is TopType.TightDress or TopType.TightLongDress)
+                Paint(TopColor, BodyZone.ThighMid);
+            if (Top == TopType.TightLongDress)
+                Paint(TopColor, BodyZone.ThighLow, BodyZone.Knee);
+        }
+        if (!longLegs && Socks != SockType.Low)
+            Paint(SockColor, BodyZone.Sock);   // a 7/8 sobe mais (pintada por Garments)
+
+        // Por cima: a camisa aberta tem manga curta; as outras, manga longa. A frente aberta (e a
+        // gravata) são pintadas por Garments.
+        if (Outer != OuterType.None)
+        {
+            Paint(OuterColor, BodyZone.Chest, BodyZone.Abdomen, BodyZone.SleeveShort);
+            if (Outer != OuterType.OpenShirt)
+                Paint(OuterColor, BodyZone.SleeveUpper, BodyZone.Forearm);
+        }
 
         Paint(ShoeColor, BodyZone.Foot);
         switch (Gloves)
@@ -172,9 +226,21 @@ public sealed record Outfit
             TopColor = Pick(ClothColors),
             Bottom = bottom,
             BottomColor = denim ? Pick(JeansColors) : Pick(ClothColors),
-            CrewSocks = rng.NextDouble() < 0.5,
+            Socks = female && bottom != BottomType.Pants && rng.NextDouble() < 0.12 ? SockType.ThighHigh
+                : rng.NextDouble() < 0.5 ? SockType.Crew : SockType.Low,
             SockColor = Pick(Hex("#f2f2ee", "#2a2a2c")),
             ShoeColor = Pick(ShoeColors),
+            Shoes = female ? Pick(ShoeType.Sneakers, ShoeType.Sneakers, ShoeType.Heels, ShoeType.FlipFlops, ShoeType.Boots)
+                : Pick(ShoeType.Sneakers, ShoeType.Sneakers, ShoeType.Sneakers, ShoeType.FlipFlops, ShoeType.Boots),
+            Neckline = female ? Pick(Neckline.Round, Neckline.VNeck, Neckline.Deep) : Pick(Neckline.Round, Neckline.Round, Neckline.VNeck),
+            Belt = bottom != BottomType.ShortShorts && rng.NextDouble() < 0.3,
+            BeltColor = Pick(Hex("#2a1d16", "#111216", "#6b4a3a")),
+            Outer = rng.NextDouble() < 0.2
+                ? Pick(OuterType.OpenShirt, OuterType.Jacket, OuterType.Hoodie, OuterType.Hoodie, OuterType.FurCoat, OuterType.BlazerClosed, OuterType.BlazerOpen)
+                : OuterType.None,
+            OuterColor = Pick(ClothColors),
+            Tie = !female && rng.NextDouble() < 0.06 ? Pick(TieType.Tie, TieType.BowTie) : TieType.None,
+            TieColor = Pick(Hex("#a8322d", "#1f3550", "#111216", "#3f7a4a")),
             Gloves = rng.NextDouble() < 0.06 ? Pick(GloveType.Long, GloveType.Biker, GloveType.Fingerless) : GloveType.None,
             GloveColor = Pick(Hex("#2a2a2c", "#5a3a28", "#111216", "#a8322d")),
             Beard = !female && rng.NextDouble() < 0.35 ? Characters.Tattoos.Beards[rng.Next(Characters.Tattoos.Beards.Length)].Id : FacialHair.None,
@@ -189,7 +255,7 @@ public sealed record Outfit
     private static Color[] RandomAccessoryColors(Random rng)
     {
         var colors = Characters.Accessories.DefaultColors();
-        foreach (var i in new[] { 0, 1, 4, 5, 7, 8 })   // correntes, brincos, pulseira, relógio
+        foreach (var i in new[] { 0, 1, 4, 5, 7, 8, 9, 10 })   // correntes, brincos, pulseira, relógio
             colors[i] = MetalColors[rng.Next(MetalColors.Length)];
         return colors;
     }
@@ -222,8 +288,20 @@ public sealed record Outfit
             result &= ~(Accessory.Choker | Accessory.CrossChain);
         if ((result & Accessory.Choker) != 0)
             result &= ~Accessory.CrossChain;
+        // Um par de brincos só.
+        if ((result & Accessory.Earrings) != 0)
+            result &= ~(Accessory.DropEarrings | Accessory.HoopEarrings);
+        if ((result & Accessory.DropEarrings) != 0)
+            result &= ~Accessory.HoopEarrings;
+        // Um chapéu só, e mais raro.
+        result &= ~Garments.Hats;
+        if (rng.NextDouble() < 0.12)
+            result |= Pick(rng, Accessory.Cap, Accessory.Cap, Accessory.CapBack, Accessory.Hat, Accessory.Beret,
+                Accessory.TopHat, Accessory.CowboyHat);
         return result;
     }
+
+    private static T Pick<T>(Random rng, params T[] items) => items[rng.Next(items.Length)];
 
     private static Color[] Hex(params string[] codes) => Array.ConvertAll(codes, c => new Color(c));
 }

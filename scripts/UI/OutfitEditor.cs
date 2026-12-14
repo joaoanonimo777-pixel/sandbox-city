@@ -13,20 +13,36 @@ public partial class OutfitEditor : PanelContainer
 {
     public HumanModel Target { get; init; }
 
+    /// <summary>Botão "Deixar cópia aqui": o jogo cria uma cópia parada do personagem.</summary>
+    public event Action CopyRequested;
+
     private static readonly (string Label, TopType Type)[] Tops =
     {
         ("Sem camisa", TopType.None), ("Regata", TopType.TankTop), ("Camiseta", TopType.TShirt),
         ("Manga longa", TopType.LongSleeve), ("Top (barriga de fora)", TopType.CropTop),
+        ("Vestido curto rodado", TopType.Dress), ("Vestido longo de festa", TopType.LongDress),
+        ("Vestido curto justo", TopType.TightDress), ("Vestido longo justo", TopType.TightLongDress),
     };
     private static readonly (string Label, BottomType Type)[] Bottoms =
     {
         ("Short curto", BottomType.ShortShorts), ("Bermuda", BottomType.Shorts), ("Calça", BottomType.Pants),
+        ("Calça moletom (folgada)", BottomType.Sweatpants), ("Saia", BottomType.Skirt),
     };
+    private static readonly string[] OuterNames =
+        { "Nada", "Camisa aberta", "Jaqueta", "Moletom com capuz", "Casaco de pele", "Blazer meio fechado", "Blazer aberto" };
+    private static readonly string[] TieNames = { "Sem gravata", "Tradicional", "Borboleta" };
+    private OptionButton _outer, _tie;
+    private ColorPickerButton _outerColor, _tieColor;
 
     private readonly Random _rng = new();
     private OptionButton _body, _top, _bottom;
     private ColorPickerButton _skin, _hair, _topColor, _bottomColor, _sockColor, _shoeColor;
-    private CheckBox _bald, _crewSocks;
+    private CheckBox _bald, _belt, _clearLenses;
+    private OptionButton _neckline, _socks, _shoes;
+    private ColorPickerButton _beltColor;
+    private static readonly string[] NecklineNames = { "Redonda", "V", "Decote" };
+    private static readonly string[] SockNames = { "Baixa (escondida)", "Cano alto", "7/8 (acima do joelho)" };
+    private static readonly string[] ShoeNames = { "Tênis", "Salto", "Chinelo", "Bota" };
     private OptionButton _gloves;
     private OptionButton _beard;
     private OptionButton _hairStyle;
@@ -39,9 +55,12 @@ public partial class OutfitEditor : PanelContainer
 
     private static readonly (string Label, Accessory Item)[] AccessoryItems =
     {
-        ("Corrente", Accessory.Chain), ("Brincos", Accessory.Earrings), ("Tapa-olho", Accessory.EyePatch),
+        ("Corrente", Accessory.Chain), ("Brinco pequeno", Accessory.Earrings), ("Tapa-olho", Accessory.EyePatch),
         ("Óculos escuros", Accessory.Sunglasses), ("Pulseira", Accessory.Bracelet), ("Relógio", Accessory.Watch),
         ("Cigarro", Accessory.Cigarette), ("Corrente curta", Accessory.Choker), ("Corrente c/ cruz", Accessory.CrossChain),
+        ("Brinco comprido", Accessory.DropEarrings), ("Brinco argola", Accessory.HoopEarrings),
+        ("Chapéu coco", Accessory.Hat), ("Chapéu cowboy", Accessory.CowboyHat), ("Boné", Accessory.Cap),
+        ("Boné para trás", Accessory.CapBack), ("Cartola", Accessory.TopHat), ("Boina", Accessory.Beret),
     };
     private static readonly string[] RegionNames =
         { "Peito", "Costas", "Braço dir.", "Braço esq.", "Perna dir.", "Perna esq.", "Rosto", "Pescoço" };
@@ -51,11 +70,10 @@ public partial class OutfitEditor : PanelContainer
     {
         Visible = false;
         AnchorLeft = AnchorRight = 1f;
-        OffsetLeft = -900;
+        OffsetLeft = -760;
         OffsetRight = -20;
         OffsetTop = 20;
-        // Preso à direita da tela: se o conteúdo for mais largo, cresce para a esquerda (para a
-        // direita ele saía da tela e cortava as cores dos acessórios).
+        // Preso à direita da tela: se o conteúdo for mais largo, cresce para a esquerda.
         GrowHorizontal = GrowDirection.Begin;
 
         Theme = PanelTheme();
@@ -63,24 +81,39 @@ public partial class OutfitEditor : PanelContainer
         root.AddThemeConstantOverride("separation", 10);
         AddChild(root);
         root.AddChild(new Label { Text = "Visual do personagem  (Tab fecha)", HorizontalAlignment = HorizontalAlignment.Center });
-        var columns = new HBoxContainer();
-        columns.AddThemeConstantOverride("separation", 24);
-        root.AddChild(columns);
-        var box = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        box.AddThemeConstantOverride("separation", 8);
-        columns.AddChild(box);
-        var extras = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        extras.AddThemeConstantOverride("separation", 8);
-        columns.AddChild(extras);
+        // Abas: roupas (com corpo e cabelo), acessórios e tatuagens.
+        var tabs = new TabContainer { FocusMode = FocusModeEnum.None };
+        root.AddChild(tabs);
+        VBoxContainer Tab(string name, Container parent)
+        {
+            var tab = new VBoxContainer { Name = name, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+            tab.AddThemeConstantOverride("separation", 8);
+            parent.AddChild(tab);
+            return tab;
+        }
+        var clothes = new HBoxContainer { Name = "Roupas" };
+        clothes.AddThemeConstantOverride("separation", 24);
+        tabs.AddChild(clothes);
+        var box = Tab("Corpo", clothes);
+        var lower = Tab("Baixo", clothes);
+        var extras = Tab("Acessórios", tabs);
+        var ink = Tab("Tatuagens", tabs);
 
-        extras.AddChild(new Label { Text = "Acessórios" });
         var grid = new GridContainer { Columns = 4 };
         grid.AddThemeConstantOverride("h_separation", 8);
         extras.AddChild(grid);
         foreach (var (label, item) in AccessoryItems)
         {
             var check = new CheckBox { Text = label, FocusMode = FocusModeEnum.None };
-            check.Toggled += _ => ApplyToTarget();
+            check.Toggled += on =>
+            {
+                // Um chapéu por vez: marcar um desmarca os outros.
+                if (on && (item & Garments.Hats) != 0)
+                    foreach (var (other, box) in _accessories)
+                        if (other != item && (other & Garments.Hats) != 0)
+                            box.SetPressedNoSignal(false);
+                ApplyToTarget();
+            };
             grid.AddChild(check);
             _accessories[item] = check;
             var picker = NewPicker();
@@ -89,23 +122,37 @@ public partial class OutfitEditor : PanelContainer
             grid.AddChild(picker);
             _accessoryColors[item] = picker;
         }
-        extras.AddChild(new Label { Text = "Tatuagens (só na pele à mostra)" });
+        // Óculos: lente escura ou transparente (de grau); a cor do óculos (acima) pinta a armação.
+        _clearLenses = new CheckBox { Text = "Óculos com lente transparente (grau)", FocusMode = FocusModeEnum.None };
+        _clearLenses.Toggled += _ => ApplyToTarget();
+        extras.AddChild(_clearLenses);
+        ink.AddChild(new Label { Text = "Só aparecem na pele à mostra" });
         for (var i = 0; i < _tattoos.Length; i++)
-            _tattoos[i] = Options(extras, RegionNames[i], TattooOptions((TattooRegion)i));
+            _tattoos[i] = Options(ink, RegionNames[i], TattooOptions((TattooRegion)i));
 
         _body = Options(box, "Corpo", "Masculino", "Feminino");
         _skin = ColorRow(box, "Pele");
         (_hair, _bald) = ColorWithCheck(box, "Cabelo", "careca");
         _hairStyle = Options(box, "   corte", Outfit.HairStyleNames);
+        _beard = Options(box, "Barba", BeardNames());
         _top = Options(box, "Parte de cima", Array.ConvertAll(Tops, t => t.Label));
         _topColor = ColorRow(box, "   cor");
-        _bottom = Options(box, "Parte de baixo", Array.ConvertAll(Bottoms, b => b.Label));
-        _bottomColor = ColorRow(box, "   cor");
-        (_sockColor, _crewSocks) = ColorWithCheck(box, "Meia", "alta (aparece)");
-        _shoeColor = ColorRow(box, "Tênis");
-        _beard = Options(box, "Barba", BeardNames());
-        _gloves = Options(box, "Luvas", Array.ConvertAll(GloveItems, g => g.Label));
-        _gloveColor = ColorRow(box, "   cor");
+        _neckline = Options(box, "   gola", NecklineNames);
+        _outer = Options(box, "Por cima", OuterNames);
+        _outerColor = ColorRow(box, "   cor");
+        _tie = Options(box, "Gravata", TieNames);
+        _tieColor = ColorRow(box, "   cor");
+        _bottom = Options(lower, "Parte de baixo", Array.ConvertAll(Bottoms, b => b.Label));
+        _bottomColor = ColorRow(lower, "   cor");
+        (_beltColor, _belt) = ColorWithCheck(lower, "Cinto", "usar");
+        _socks = Options(lower, "Meia", SockNames);
+        _sockColor = ColorRow(lower, "   cor");
+        _shoes = Options(lower, "Calçado", ShoeNames);
+        _shoeColor = ColorRow(lower, "   cor");
+        _gloves = Options(lower, "Luvas", Array.ConvertAll(GloveItems, g => g.Label));
+        _gloveColor = ColorRow(lower, "   cor");
+        // Botões embaixo das abas (aparecem em qualquer uma).
+        box = Tab("Botoes", root);
 
         var random = new Button { Text = "Sortear visual", FocusMode = FocusModeEnum.None };
         random.Pressed += () =>
@@ -115,6 +162,9 @@ public partial class OutfitEditor : PanelContainer
             SyncFromTarget();
         };
         box.AddChild(random);
+        var copy = new Button { Text = "Deixar cópia aqui  (C)", FocusMode = FocusModeEnum.None };
+        copy.Pressed += () => CopyRequested?.Invoke();
+        box.AddChild(copy);
         box.AddChild(new Label
         {
             Text = "Dica: roda do mouse aproxima a câmera.",
@@ -151,7 +201,16 @@ public partial class OutfitEditor : PanelContainer
         _topColor.Color = o.TopColor;
         _bottom.Selected = Array.FindIndex(Bottoms, b => b.Type == o.Bottom);
         _bottomColor.Color = o.BottomColor;
-        _crewSocks.ButtonPressed = o.CrewSocks;
+        _neckline.Selected = (int)o.Neckline;
+        _outer.Selected = (int)o.Outer;
+        _outerColor.Color = o.OuterColor;
+        _tie.Selected = (int)o.Tie;
+        _tieColor.Color = o.TieColor;
+        _socks.Selected = (int)o.Socks;
+        _shoes.Selected = (int)o.Shoes;
+        _belt.ButtonPressed = o.Belt;
+        _beltColor.Color = o.BeltColor;
+        _clearLenses.ButtonPressed = o.ClearLenses;
         _sockColor.Color = o.SockColor;
         _shoeColor.Color = o.ShoeColor;
         _beard.Selected = 1 + Array.FindIndex(Tattoos.Beards, b => b.Id == o.Beard);
@@ -180,7 +239,16 @@ public partial class OutfitEditor : PanelContainer
             TopColor = _topColor.Color,
             Bottom = Bottoms[_bottom.Selected].Type,
             BottomColor = _bottomColor.Color,
-            CrewSocks = _crewSocks.ButtonPressed,
+            Neckline = (Neckline)Math.Max(_neckline.Selected, 0),
+            Outer = (OuterType)Math.Max(_outer.Selected, 0),
+            OuterColor = _outerColor.Color,
+            Tie = (TieType)Math.Max(_tie.Selected, 0),
+            TieColor = _tieColor.Color,
+            Socks = (SockType)Math.Max(_socks.Selected, 0),
+            Shoes = (ShoeType)Math.Max(_shoes.Selected, 0),
+            Belt = _belt.ButtonPressed,
+            BeltColor = _beltColor.Color,
+            ClearLenses = _clearLenses.ButtonPressed,
             SockColor = _sockColor.Color,
             ShoeColor = _shoeColor.Color,
             Beard = _beard.Selected <= 0 ? FacialHair.None : Tattoos.Beards[_beard.Selected - 1].Id,

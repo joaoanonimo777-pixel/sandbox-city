@@ -24,6 +24,7 @@ public partial class Game : Node
     public override void _Process(double delta)
     {
         UpdateDensityLabel();
+        PlaceCopyButtons();
 
         // Teste "--trace": posição na tela (pixels reais) do jogador e de um ponto fixo do chão, a cada frame.
         if (!DevArgs.Has("--trace") || _player == null)
@@ -109,6 +110,7 @@ public partial class Game : Node
 
         BuildHud();
         var editor = new UI.OutfitEditor { Name = "OutfitEditor", Target = player.Visual };
+        editor.CopyRequested += LeaveCopy;
         GetNode("HUD").AddChild(editor);
         if (DevArgs.Has("--open-editor"))
             Callable.From(editor.Toggle).CallDeferred();   // teste: abre o painel do visual
@@ -124,6 +126,8 @@ public partial class Game : Node
             ((CanvasLayer)GetNode("HUD")).Visible = false;
         if (DevArgs.Has("--outfit-editor"))
             editor.Toggle();
+        if (DevArgs.Has("--leave-copy"))
+            Callable.From(LeaveCopy).CallDeferred();   // teste: cópia no ponto de partida
 
         // Testes: "--person=40" (densidade) e "--view=N" (degraus de enquadramento; negativo aproxima).
         if (int.TryParse(DevArgs.Value("--person"), out var personPx))
@@ -186,6 +190,13 @@ public partial class Game : Node
 
     public override void _UnhandledInput(InputEvent e)
     {
+        if (e.IsActionPressed("copy_player") && !e.IsEcho())
+        {
+            LeaveCopy();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
         if (GameSettings.HandleGlobalInput(e))
         {
             GetViewport().SetInputAsHandled();
@@ -268,7 +279,7 @@ public partial class Game : Node
                 Skin = new Color("#d9a27a"), Hair = new Color("#3a2a1e"),
                 Top = TopType.TankTop, TopColor = new Color("#dcdcd6"),
                 Bottom = BottomType.Shorts, BottomColor = new Color("#a08a64"),
-                CrewSocks = true, SockColor = new Color("#f2f2ee"), ShoeColor = new Color("#ececea"),
+                Socks = SockType.Crew, SockColor = new Color("#f2f2ee"), ShoeColor = new Color("#ececea"),
             },
         });
         world.AddChild(new Npc
@@ -340,6 +351,10 @@ public partial class Game : Node
         var hairSheet = DevArgs.Has("--hair-sheet");
         if (hairSheet)
             rows = new Accessory[(int)HairStyle.SidePart + 1];
+        // "--garment-sheet": golas, cinto, meias, calçados, brincos e lentes (ver GarmentRow).
+        var garmentSheet = DevArgs.Has("--garment-sheet");
+        if (garmentSheet)
+            rows = new Accessory[11];
         // "--female-hair": as linhas mostram os penteados femininos.
         var hairOffset = DevArgs.Has("--female-hair") ? (int)HairStyle.SidePart : 0;
         foreach (var female in new[] { false, true })
@@ -348,10 +363,7 @@ public partial class Game : Node
                 {
                     var n = SpriteBaker.Directions;
                     var column = c + (female ? n + 1 : 0) - (n + 0.5f);
-                    world.AddChild(new HumanModel
-                    {
-                        StartFemale = female,
-                        StartOutfit = new Outfit
+                    var outfit = new Outfit
                         {
                             Skin = new Color("#e3b48f"), Hair = new Color(hairSheet ? "#7a5432" : "#2e2018"),
                             Top = female ? TopType.TankTop : TopType.None, TopColor = new Color("#f2f2ee"),
@@ -364,12 +376,36 @@ public partial class Game : Node
                             Tattoos = tattooSheet ? TattoosRow(r) : new Tattoo[Tattoos.RegionCount],
                             Beard = beardSheet && r > 0 ? Tattoos.Beards[r - 1].Id : FacialHair.None,
                             HairStyle = hairSheet && r > 0 ? (HairStyle)(r + hairOffset) : HairStyle.None,
-                        },
+                    };
+                    world.AddChild(new HumanModel
+                    {
+                        StartFemale = female,
+                        StartOutfit = garmentSheet ? GarmentRow(r, outfit) : outfit,
                         Position = right * column * 1.4f + away * (4.1f - r) * 3.3f,
                         RotationDegrees = new Vector3(0, 45 + c * SpriteBaker.DirectionStep, 0),
                     });
                 }
     }
+
+    private static Color[] GreenGlasses()
+    {
+        var colors = Characters.Accessories.DefaultColors();
+        colors[System.Array.IndexOf(Characters.Accessories.All, Accessory.Sunglasses)] = new Color("#1d5a34");
+        return colors;
+    }
+
+    /// <summary>Linha da folha "--garment-sheet": uma combinação das peças novas por linha.</summary>
+    private static Outfit GarmentRow(int r, Outfit o) => r switch
+    {
+        0 => o with { Top = TopType.TShirt, TopColor = new Color("#3d6fa8"), Neckline = Neckline.VNeck, Shoes = ShoeType.Boots, ShoeColor = new Color("#5a3a28"), Accessories = Accessory.Cap, HairStyle = HairStyle.Afro },
+        1 => o with { Top = TopType.TShirt, TopColor = new Color("#f2f2ee"), Outer = OuterType.OpenShirt, OuterColor = new Color("#a8322d"), Accessories = Accessory.Hat, HairStyle = HairStyle.Quiff },
+        2 => o with { Top = TopType.TShirt, Outer = OuterType.Jacket, OuterColor = new Color("#e8c24a"), Bottom = BottomType.Sweatpants, BottomColor = new Color("#8c8c8c"), Accessories = Accessory.TopHat, HairStyle = HairStyle.Puff },
+        3 => o with { Top = TopType.TShirt, Outer = OuterType.Hoodie, OuterColor = new Color("#454c57"), Bottom = BottomType.Sweatpants, BottomColor = new Color("#2a2a2c"), Accessories = Accessory.Beret, HairStyle = HairStyle.Afro },
+        4 => o with { Top = TopType.TankTop, TopColor = new Color("#2a2a2c"), Outer = OuterType.FurCoat, OuterColor = new Color("#7a5432"), Bottom = BottomType.Skirt, BottomColor = new Color("#2a2a2c"), Accessories = Accessory.CapBack, HairStyle = HairStyle.Curly },
+        5 => o with { Top = TopType.LongSleeve, TopColor = new Color("#f2f2ee"), Outer = OuterType.BlazerClosed, OuterColor = new Color("#1f3550"), Tie = TieType.Tie, BottomColor = new Color("#1f3550"), ShoeColor = new Color("#111216"), Accessories = Accessory.CowboyHat, HairStyle = HairStyle.Long },
+        6 => o with { Top = TopType.LongSleeve, TopColor = new Color("#f2f2ee"), Outer = OuterType.BlazerOpen, OuterColor = new Color("#2a2a2c"), Tie = TieType.BowTie, TieColor = new Color("#111216"), BottomColor = new Color("#2a2a2c") },
+        _ => o with { Top = r switch { 7 => TopType.Dress, 8 => TopType.LongDress, 9 => TopType.TightDress, _ => TopType.TightLongDress }, TopColor = new Color("#3f7a4a"), Shoes = ShoeType.Heels, ShoeColor = new Color("#111216") },
+    };
 
     /// <summary>
     /// Teste ("--pose-test"): três bonecos de perfil para a câmera, animando no lugar
@@ -435,6 +471,49 @@ public partial class Game : Node
         world.AddChild(new WorldEnvironment { Name = "Environment", Environment = env });
     }
 
+    // ------------------------------------------------------------------ cópias para comparar
+
+    private readonly System.Collections.Generic.List<(Npc Copy, Button Close)> _copies = new();
+
+    /// <summary>Deixa uma cópia parada do jogador onde ele está (mesmo visual e direção), com um X para excluir.</summary>
+    private void LeaveCopy()
+    {
+        if (_player == null)
+            return;
+        var copy = new Npc
+        {
+            Name = "Copia",
+            Female = _player.Visual.Female,
+            Outfit = _player.Visual.Outfit,
+            Position = _player.GlobalPosition,
+            Rotation = new Vector3(0, _player.Visual.GlobalRotation.Y, 0),
+        };
+        _player.GetParent().AddChild(copy);
+        copy.CollisionLayer = 0;   // o jogador atravessa a cópia (ela nasce em cima dele)
+
+        var close = new Button { Text = "X", TooltipText = "Excluir cópia", FocusMode = Control.FocusModeEnum.None, CustomMinimumSize = new Vector2(30, 30) };
+        close.Pressed += () =>
+        {
+            _copies.RemoveAll(c => c.Close == close);
+            copy.QueueFree();
+            close.QueueFree();
+        };
+        GetNode("HUD").AddChild(close);
+        _copies.Add((copy, close));
+        PlaceCopyButtons();
+    }
+
+    /// <summary>Mantém o X de cada cópia logo acima da cabeça dela, na tela.</summary>
+    private void PlaceCopyButtons()
+    {
+        foreach (var (copy, close) in _copies)
+        {
+            var head = copy.GlobalPosition + Vector3.Up * 2.55f;
+            close.Visible = !_camera.IsPositionBehind(head);
+            close.Position = (_renderer.ToCanvas(head) - close.Size / 2).Round();
+        }
+    }
+
     private void BuildHud()
     {
         var hud = new CanvasLayer { Name = "HUD" };
@@ -442,7 +521,7 @@ public partial class Game : Node
 
         var help = new Label
         {
-            Text = "WASD / setas: mover   ·   Shift: toque = trote, segurar = correr   ·   Roda do mouse: zoom   ·   − / +: densidade de pixels   ·   Tab: visual   ·   F11: tela cheia   ·   Esc: menu",
+            Text = "WASD / setas: mover   ·   Shift: toque = trote, segurar = correr   ·   Roda do mouse: zoom   ·   − / +: densidade de pixels   ·   Tab: visual   ·   C: deixar cópia   ·   F11: tela cheia   ·   Esc: menu",
         };
         StyleHudLabel(help);
         help.SetAnchorsPreset(Control.LayoutPreset.BottomLeft);
